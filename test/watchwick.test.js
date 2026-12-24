@@ -42,6 +42,15 @@ test("all providers can share the same session ID and yield to approvals",()=>{
  for(const agent of ["claude","codex","gemini"])handle("end",agent,event);
  assert.equal(core.snapshot().count,0);
 });
+test("Codex background jobs inside CODEX_HOME are not tracked",()=>{
+ const job={session_id:"memjob",cwd:path.join(process.env.CODEX_HOME,"memories_v2"),prompt:"Consolidate"};
+ handle("prompt","codex",job);handle("pre","codex",{...job,tool_name:"Bash"});
+ assert.equal(fs.existsSync(path.join(core.SESSIONS_DIR,"codex--memjob")),false);
+ const sibling={...job,session_id:"sibling",cwd:process.env.CODEX_HOME+"-work"};
+ handle("prompt","codex",sibling);
+ assert.equal(fs.existsSync(path.join(core.SESSIONS_DIR,"codex--sibling")),true);
+ handle("end","codex",sibling);
+});
 test("a failed tool before a stop reports Failed; a recovered or aborted one does not",()=>{
  const ev={session_id:"failcase",cwd:path.join(home,"storefront")};
  // A real Bash failure (npm test exit 1) arrives as PostToolUseFailure → "post" handler.

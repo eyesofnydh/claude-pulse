@@ -2,6 +2,7 @@
 "use strict";
 // Observer only. No command, prompt, tool input or response is echoed to the host.
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { SESSIONS_DIR, now } = require("../core/state");
 const { readJSON, saveJSON, record } = require("../core/usage");
@@ -38,6 +39,12 @@ function toolFailed(p) {
     (typeof r.error === "string" && r.error.trim() !== "") ||
     (r.interrupted === true && Boolean(r.stderr || r.error));
 }
+function insideCodexHome(cwd) {
+  if (!cwd) return false;
+  const home = path.resolve(process.env.CODEX_HOME || path.join(os.homedir(),".codex"));
+  const rel = path.relative(home,path.resolve(cwd));
+  return !rel.startsWith("..") && !path.isAbsolute(rel);
+}
 function handle(event,provider,p) {
   if (!["claude","gemini","codex"].includes(provider)) return;
   const id = p?.session_id;
@@ -48,6 +55,9 @@ function handle(event,provider,p) {
   const file = path.join(SESSIONS_DIR,sid);
   const prev = readJSON(file,{});
   const ts = now(), cwd = p.cwd || prev.cwd || "";
+  // Codex runs its own background jobs (e.g. memory consolidation) inside its home
+  // folder. They are not user tasks, so they never get a session file.
+  if (provider === "codex" && insideCodexHome(cwd)) { fs.rmSync(file,{force:true}); return; }
   const transcript = p.transcript_path || prev.transcript || "";
   let tokens = prev.tokens || 0;
   if (transcript && (["start","stop","post","end","interrupt"].includes(event) ||
