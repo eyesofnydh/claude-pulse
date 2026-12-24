@@ -378,6 +378,7 @@ class Pill:
         self.prefs = load_prefs()
         if "festive" not in self.prefs:      # auto-on through December; a saved value always wins
             self.prefs["festive"] = time.localtime().tm_mon == 12
+        self.prefs["festive"] = False        # TEMP: hidden while refining the shape (footer toggle re-enables)
         self.apply_theme()
         self.offset = 0
         if "cx" not in self.prefs or "top" not in self.prefs:
@@ -911,24 +912,18 @@ class Pill:
             return (rbottom_flat(x0, y0, x1, y1, r) if docked
                     else rr_flat(x0, y0, x1, y1, r))
 
-        # soft, feathered shadow so the panel lifts off the desktop (two layers = smoother falloff)
-        if st in ("permission",) + FAIL:
-            halo = (lerp_color(PANEL, AMBER, 0.30 + 0.34 * (0.5 + 0.5 * math.sin(time.monotonic() * 3.2)))
-                    if st == "permission" else lerp_color(PANEL, RED, 0.42))
-            for sp in (S(6), S(3)):
-                c.create_polygon(shape(bx0 - sp, byTop - (0 if docked else sp), bx1 + sp, byBot + sp, rb + sp),
-                                 fill=halo, outline="", width=0, smooth=True)
+        # The panel is ONE solid filled polygon with NO outline. tkinter's canvas has no
+        # anti-aliasing, so a stroked border traces every pixel stair-step on the rounded
+        # corners and looks ragged — a fill-only edge reads much cleaner. Attention states
+        # recolour the whole panel instead of adding a border.
+        if st == "permission":
+            body = lerp_color(PANEL, AMBER, 0.14 + 0.12 * (0.5 + 0.5 * math.sin(time.monotonic() * 3.2)))
+        elif st in FAIL:
+            body = lerp_color(PANEL, RED, 0.16)
         else:
-            sh = lerp_color(PANEL, "#000000", 0.5)
-            for sp in (S(6), S(3)):
-                c.create_polygon(shape(bx0 - sp, byTop - (0 if docked else sp) + S(1), bx1 + sp, byBot + sp + S(2), rb + sp),
-                                 fill=sh, outline="", width=0, smooth=True)
-
-        # the panel body: one smooth polygon, with only a whisper of an edge (no heavy border)
-        edge = AMBER if st == "permission" else (RED if st in FAIL else lerp_color(PANEL, "#ffffff", 0.10))
-        ew = max(1, S(1)) if st in ("permission",) + FAIL else max(1, S(1))
+            body = PANEL
         c.create_polygon(shape(bx0, byTop, bx1, byBot, rb),
-                         fill=PANEL, outline=edge, width=ew, smooth=True)
+                         fill=body, outline="", width=0, smooth=True)
 
         if festive:
             self._festive_back()              # lights behind everything
