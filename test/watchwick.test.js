@@ -111,7 +111,14 @@ test("the process chain is read on start, once for older sessions, never in betw
  assert.deepEqual(JSON.parse(fs.readFileSync(file,"utf8")).chain,[[4242,"claude.exe"],[77,"Code.exe"]]);
  handle("prompt","claude",ev,{chain});handle("stop","claude",ev,{chain});
  assert.equal(calls,1);
- handle("start","claude",ev,{chain:()=>{throw Error("no powershell")}}); // a failure keeps the old chain
+ handle("start","claude",ev,{chain:()=>{throw Error("no python")}});     // a failure keeps the old chain
+ assert.equal(JSON.parse(fs.readFileSync(file,"utf8")).chain.length,2);
+ handle("end","claude",ev);
+ // A lookup that found nothing at start (timeout, no Python) is retried at the next Stop.
+ let tries=0;
+ handle("start","claude",ev,{chain:()=>{tries++;return []}});
+ handle("prompt","claude",ev,{chain});handle("stop","claude",ev,{chain});
+ assert.equal(tries,1);assert.equal(calls,2);
  assert.equal(JSON.parse(fs.readFileSync(file,"utf8")).chain.length,2);
  handle("end","claude",ev);
 });

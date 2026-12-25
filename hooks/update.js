@@ -176,8 +176,9 @@ function handle(event,provider,p,opts = {}) {
     data.waitSince = 0;
     if (ms) { data.waitMs = (prev.waitMs || 0) + ms; data.waits = (prev.waits || 0) + 1; }
   }
-  // A new process on every session start (including a resume); otherwise only fill a gap once.
-  if (opts.chain && (event === "start" || (event === "stop" && !prev.chainAt))) {
+  // A new process on every session start (including a resume); at a Stop only while none is
+  // recorded yet (an older session, or a lookup that failed or timed out at start).
+  if (opts.chain && (event === "start" || (event === "stop" && !prev.chain?.length))) {
     try { data.chain = opts.chain(); } catch { data.chain = prev.chain || []; }
     data.chainAt = ts;
   }

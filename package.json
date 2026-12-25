@@ -1,6 +1,6 @@
 {
   "name": "watchwick",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Watchwick - local activity monitor for Claude Code, Codex and Gemini CLI",
   "author": "Nidhin",
   "license": "UNLICENSED",
@@ -14,7 +14,8 @@
     "serve": "node server/serve.js",
     "status": "node term/glance.js",
     "watch": "node term/glance.js --watch",
-    "test": "node test/watchwick.test.js && node test/codex.test.js",
+    "test": "node test/watchwick.test.js && node test/codex.test.js && node test/light.test.js",
+    "light": "node light/watch.js",
     "start": "node server/serve.js"
   }
 }

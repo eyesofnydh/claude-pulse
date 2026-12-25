@@ -39,9 +39,11 @@ Hook references are available for [Claude Code](https://code.claude.com/docs/en/
 ## Use the dashboard
 
 - **Overview** follows the highest-priority visible session. Pin a session to keep it in focus. The filter limits the list while the widget continues following the focused session.
-- **Usage** shows daily and seven-day estimates by agent. Select a column to inspect a day. A dash means there is no reported usage.
+- **Usage** shows daily and seven-day estimates by agent. Select a column to inspect a day. A dash means there is no reported usage. Below the chart, an amber line shows how long agents waited for your approval that day or week, how many approvals there were and the longest wait.
+- **Approvals** show how long they have been waiting. The focus card's clock reads **Waiting on you** while an approval is open.
 - **Floating widget** can be dragged, clicked for details or reduced to an icon. The browser widget stays inside its tab. For an always-on-top Windows overlay use the native widget below.
 - **Settings** changes the indicator, compact mode, motion and task visibility. The speaker enables a two-note chime for observed completions in this tab. Sound starts off. The theme and widget preferences are saved in the browser.
+- **Notifications** are off by default. Turn on **Notify me when an approval waits 30 seconds** in Settings and allow notifications for the page. A notification appears only while the tab is in the background, once per approval. Click it to return to the tab with that session pinned.
 - **Demo mode** can be selected from the connection badge. An interrupted live stream shows an offline message while reconnecting. It never silently starts sample activity.
 
 ## Other displays
@@ -53,6 +55,7 @@ Hook references are available for [Claude Code](https://code.claude.com/docs/en/
 | Terminal watch | `node term/glance.js --watch` |
 | Local JSON snapshot | `node term/glance.js --json` |
 | macOS menu bar | `pip3 install rumps`, then run `python3 menubar/menubar.py` |
+| Busylight or smart bulb ([details](#busylight-and-smart-bulbs)) | `node light/watch.js` |
 
 ## Windows widget
 
@@ -75,6 +78,12 @@ Hover a slot for a card showing that agent's projects, states, timings and curre
 **Peek.** When nothing has needed a look for 20 seconds, the side panel tucks away into a thin sliver at the screen edge. It comes back when any agent needs a look, when you move the mouse to the edge beside it, or when you hover or click the sliver. Turn it off with the Peek toggle in the footer.
 
 **Done toasts.** When a task finishes, a small card shows the agent, project and turn length for 4 seconds. On the side dock it appears beside that agent's slot, otherwise below the widget. Click it to dismiss. Several finishes within 4 seconds combine into one card. Turn toasts off in the footer.
+
+**Jump to an agent.** Open the list and click a session to bring its window to the front: Windows Terminal, VS Code, a console window or the Claude app. The list closes after the jump. One editor process can own several windows, so Watchwick prefers the window whose title contains the project name. The hook records the agent's parent processes when a session starts. A session that started before this version is recorded at its next Stop. Until then, the footer reports that its window is not known yet.
+
+**Approval waits.** An open approval shows how long it has waited, in the notch, side dock, hover card and list. With no icon under the cursor, the footer shows the time agents waited on you today and how many approvals there were.
+
+**Notifications.** Turn on the bell in the footer to get a Windows notification when an approval has waited 30 seconds and that agent's window is not in front. Several approvals due together share one notification. Click it to jump to the agent's window. Do not disturb and the hotkey hide pause notifications. The completion sound setting also controls the notification sound. A temporary tray icon carries the notification and is removed when it closes.
 
 **Top notch.** Besides the focused session, small mascots on the right show other agents that are working, waiting or failed.
 
@@ -99,6 +108,7 @@ All three blink and wear a Santa hat in festive mode.
 - festive decorations: snow, string lights, Santa hats and a snowman, on automatically in December
 - peek (on by default)
 - done toasts (on by default)
+- notifications when an approval waits 30 seconds (bell, off by default)
 - reset position
 - quit
 
@@ -111,6 +121,62 @@ Scroll the expanded list when many sessions are active. **Ctrl+Alt+P** shows or 
 **Start at login.** Add a shortcut to the Startup folder (press Win+R, type `shell:startup`) that runs `pythonw.exe` with the full path to `windows\pill.pyw`. The shortcut stops working if the project folder moves. To stop auto-start, delete the shortcut or disable it in Task Manager under Startup apps.
 
 Web and native preferences are independent.
+
+## Busylight and smart bulbs
+
+A light on your desk can show what the agents are doing, so you can tell when one is waiting without looking at a screen. One light reflects every agent. The most important state wins:
+
+| Light state | When | Default |
+| --- | --- | --- |
+| `approval` | Any agent is waiting for approval | Amber, blinking where supported |
+| `failed` | A turn failed in the last 60 seconds | Red |
+| `working` | Any agent is thinking or running a tool | Blue |
+| `done` | A turn finished in the last 30 seconds | Green |
+| `idle` | Nothing else applies | Off |
+
+**Set up.**
+
+1. Run `node light/watch.js init`. It writes an example `~/.claude/pulse/light.json`.
+2. Keep the targets you use and delete the others (see below).
+3. Run `node light/watch.js test`. It shows each state for 3 seconds so you can check the colours.
+4. Run `node light/watch.js` (or `npm run light`) and leave it running. Ctrl+C turns the light off.
+
+The Windows widget starts the watcher for you when `light.json` exists and Node.js is installed. The light turns off when the widget closes. Only one watcher runs per data folder. A second one exits and leaves the first in charge. The watcher reloads `light.json` when you save it. `node light/watch.js status` prints the current light state without sending anything.
+
+**Targets.** `lights` is a list. Every target receives each state change.
+
+- `webhook`: `{"type": "webhook", "url": "...", "method": "POST", "headers": {...}, "body": {...}}`. Without `body` it posts the variables below as JSON. Use this for Home Assistant, Node-RED, IFTTT or your own service.
+- `wled`: `{"type": "wled", "url": "http://wled.local"}`. Sets the colour and brightness through the WLED JSON API, and uses the Blink effect for approvals.
+- `command`: `{"type": "command", "command": ["program", "arg", "{hex}"]}`. Runs a local program for each change, for example a USB busylight's command-line tool. Arguments are passed directly, never through a shell.
+
+**Variables.** Use them in URLs, bodies and command arguments as `{name}`. A value that is exactly one variable keeps its type, so `["{r}", "{g}", "{b}"]` becomes `[255, 159, 10]`.
+
+`state`, `on`, `blink`, `color` (`#ff9f0a`), `hex` (`ff9f0a`), `r`, `g`, `b`, `brightness` (0–255), `percent`, `active`, `count`, `agent` (for example `Codex`) and `project`.
+
+**Examples.** Home Assistant, calling the light service directly with a long-lived access token:
+
+```json
+{
+  "lights": [{
+    "type": "webhook",
+    "url": "http://homeassistant.local:8123/api/services/light/turn_on",
+    "headers": {"Authorization": "Bearer YOUR_TOKEN"},
+    "body": {"entity_id": "light.desk", "rgb_color": ["{r}", "{g}", "{b}"], "brightness": "{brightness}"}
+  }]
+}
+```
+
+Turning a light on with brightness 0 switches it off in Home Assistant. For Philips Hue, LIFX and other bulbs, the Home Assistant route above is the simplest. A Home Assistant webhook trigger (`/api/webhook/<id>`) also works if you'd rather decide in an automation.
+
+A USB busylight with the `busylight-for-humans` package (`pip install busylight-for-humans`):
+
+```json
+{"lights": [{"type": "command", "command": ["busylight", "on", "#{hex}"]}]}
+```
+
+**Options.** `states` changes a state's `color`, `blink`, `brightness`, `off` or `hold` (seconds a `done` or `failed` light stays on). `brightness` sets the default for all states. `repeatSec` resends the current state at that interval, for lights that forget. `includeProject: true` adds the project folder's name to `project`. It is empty by default.
+
+**Privacy.** A target receives a fixed state word, a colour, counts and the agent's name. It never receives a prompt, task description, command or path. The project name is sent only with `includeProject`. `light.json` can hold access tokens, so `init` creates it readable only by you. A failing target is retried with growing gaps, up to a minute apart, and the others keep working.
 
 ## Local Codex fallback
 
@@ -136,8 +202,9 @@ The fallback keeps local IDs, a hashed turn ID or timestamp, the project folder'
 
 The default data folder is `~/.claude/pulse`. Set `PULSE_DIR` consistently for the agent and each display to use a separate folder.
 
-- `sessions.d` holds current status, the working directory, transcript path, a shortened first prompt, tool label, timing and counters. SessionEnd removes the active record. Abrupt exits can leave stale records. Working sessions become idle after 15 minutes of inactivity and approvals after two hours.
-- `usage.d` stores hashed per-session counters and transcript read positions. The chart shows the most recent seven local calendar days. Old files for closed sessions can remain on disk. Remove this directory with agents closed to reset usage history.
+- `sessions.d` holds current status, the working directory, transcript path, a shortened first prompt, tool label, timing and counters. On Windows it also holds the agent's parent process IDs and program names, used only to find its window. SessionEnd removes the active record. Abrupt exits can leave stale records. Working sessions become idle after 15 minutes of inactivity and approvals after two hours.
+- `usage.d` stores hashed per-session counters and transcript read positions, plus approval waits per day as numbers only: total time, count and longest wait. The chart shows the most recent seven local calendar days. Old files for closed sessions can remain on disk. Remove this directory with agents closed to reset usage history.
+- `light.json` holds your busylight targets and any access tokens they need. `light.lock` marks the running watcher.
 - `pill.json` contains Windows widget preferences: position (`cx`, `top`), side dock (`dock`, `cy`, `mx`), theme and footer toggles. Delete it to reset the widget. Browser preferences use local storage.
 
 The web server listens on 127.0.0.1. Its session feed omits full directories and transcript paths. Local programs can still read the feed. Hiding task descriptions only changes the display. Use demo mode when sharing publicly.
@@ -154,6 +221,6 @@ These checks use temporary profiles and need no connected account.
 
 | Command | Coverage |
 | --- | --- |
-| `npm test` | Hook events, installer, usage, handoff, terminal, dashboard API, stream and chimes |
+| `npm test` | Hook events, installer, usage, handoff, terminal, dashboard API, stream, chimes and the busylight watcher |
 | `python -B -m unittest discover -s test -v` | Rollout parsing, multiple clients, privacy, delayed events, recovery and shutdown |
 | `python -B test/windows_smoke.py -v` | Windows desktop only. Runs a real Tk pill with fixture events, compares the dashboard and terminal, and counts intercepted sound and notification calls |

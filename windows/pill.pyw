@@ -954,8 +954,9 @@ class Notifier:
                     self.on_click(payload)
                 except Exception:
                     pass
-            elif ev in (NIN_BALLOONTIMEOUT, NIN_BALLOONHIDE):
-                self.remove()                                 # no tray icon left behind
+            # A timeout or hide (Focus Assist sends it at once) moves the notification to the
+            # notification centre: keep the icon so a later click there still reaches us. The
+            # widget removes it once no approval is waiting (Pill.check_waits).
             return 0
         return user32.DefWindowProcW(h, msg, wp, lp)
 
@@ -974,6 +975,24 @@ def waits_today():
         except (OSError, ValueError, AttributeError):
             pass
     return total, count
+
+
+# ---- busylight / smart bulb ---------------------------------------------------------
+# With ~/.claude/pulse/light.json present, the widget starts light/watch.js (Node) in the
+# background. The watcher turns the light off and exits once this widget closes (--parent),
+# and its lock file means a watcher already running from a terminal is left alone.
+def start_light():
+    import shutil, subprocess
+    node = shutil.which("node")
+    script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "light", "watch.js")
+    if not node or not os.path.isfile(os.path.join(ROOT, "light.json")) or not os.path.isfile(script):
+        return None
+    try:
+        return subprocess.Popen([node, script, "--parent", str(os.getpid())], cwd=os.path.dirname(script),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                creationflags=0x08000000)          # CREATE_NO_WINDOW
+    except OSError:
+        return None
 
 
 # ---- the pill --------------------------------------------------------------------
@@ -1069,6 +1088,7 @@ class Pill:
         self._burst_t = time.monotonic()
         self.toggle_event = threading.Event()
         self.notifier = Notifier(self.on_notify_click)   # Windows notification for a long approval wait
+        self.light = start_light()     # busylight watcher, only when light.json exists
         self.notified = set()          # once per continuous approval, even across source changes
         self.wait_check_t = 0.0        # last time open approvals were checked against the foreground
         self.note = None               # (text, until) short message in the footer, e.g. a failed jump
@@ -2763,10 +2783,12 @@ class Pill:
     def check_waits(self):
         # A notification when an approval has waited NOTIFY_AFTER seconds and you are not already
         # looking at that agent's window. Once per prompt; several due at once share one.
+        live = {s.get("sessionId") for s in self.snap["visible"] if s.get("state") == "permission"}
+        if self.notifier.added and not live:
+            self.notifier.remove()           # every approval answered: no tray icon left behind
         if not self.pref("notify") or self.prefs.get("dnd") or self.force_hidden or not self.notifier.hwnd:
             return
         t, now = self.snap["t"], time.monotonic()
-        live = {s.get("sessionId") for s in self.snap["visible"] if s.get("state") == "permission"}
         self.notified &= live
         due = [s for s in self.snap["visible"] if s.get("state") == "permission"
                and s.get("sessionId") not in self.notified
