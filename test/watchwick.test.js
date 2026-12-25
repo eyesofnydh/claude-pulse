@@ -7,6 +7,7 @@ const {once} = require("node:events");
 const home = fs.mkdtempSync(path.join(os.tmpdir(),"pulse-test-"));
 process.env.PULSE_DIR = path.join(home,"pulse");
 process.env.CODEX_HOME = path.join(home,".codex");
+process.env.PULSE_NO_CHAIN = "1"; // never spawn PowerShell from the test run
 const core = require("../core/state");
 const {configure,hooks} = require("../setup");
 const {record,history} = require("../core/usage");
@@ -72,6 +73,48 @@ test("a failed tool before a stop reports Failed; a recovered or aborted one doe
  assert.equal(core.snapshot().sessions.find(x=>x.sessionId==="failcase").state,"done");
  handle("end","claude",ev);
 });
+test("approval waits are timed, counted and kept as daily numbers",()=>{
+ const ev={session_id:"waitcase",cwd:path.join(home,"storefront")};
+ const file=path.join(core.SESSIONS_DIR,"waitcase");
+ const today=()=>history().at(-1);
+ const before=today();
+ const backdate=sec=>{const s=JSON.parse(fs.readFileSync(file,"utf8"));s.waitSince-=sec;fs.writeFileSync(file,JSON.stringify(s))};
+ handle("prompt","claude",ev);
+ handle("permreq","claude",ev);
+ const first=JSON.parse(fs.readFileSync(file,"utf8")).waitSince;
+ assert.ok(first>0);
+ handle("notify","claude",{...ev,notification_type:"permission_prompt"}); // same prompt, same clock
+ assert.equal(JSON.parse(fs.readFileSync(file,"utf8")).waitSince,first);
+ backdate(90);
+ handle("post","claude",{...ev,tool_name:"Bash"});                       // approved: the tool ran
+ let s=JSON.parse(fs.readFileSync(file,"utf8"));
+ assert.equal(s.waitSince,0);assert.equal(s.waits,1);
+ assert.ok(s.waitMs>=90000&&s.waitMs<92000);
+ handle("permreq","claude",ev);backdate(30);
+ handle("end","claude",ev);                                               // closing mid-prompt still counts
+ const after=today();
+ assert.equal(after.waits-before.waits,2);
+ assert.ok(after.waitMs-before.waitMs>=120000);
+ assert.ok(after.waitMax>=90000);
+ const stored=fs.readdirSync(path.join(process.env.PULSE_DIR,"usage.d")).map(f=>fs.readFileSync(path.join(process.env.PULSE_DIR,"usage.d",f),"utf8")).join("");
+ assert.ok(!stored.includes("storefront")&&!stored.includes("waitcase"));
+});
+test("the process chain is read on start, once for older sessions, never in between",()=>{
+ const ev={session_id:"chaincase",cwd:path.join(home,"storefront")};
+ const file=path.join(core.SESSIONS_DIR,"chaincase");
+ let calls=0;
+ const chain=()=>{calls++;return [[4242,"claude.exe"],[77,"Code.exe"]]};
+ handle("prompt","claude",ev,{chain});handle("pre","claude",{...ev,tool_name:"Read"},{chain});
+ assert.equal(calls,0);                                                   // never on the hot path
+ handle("stop","claude",ev,{chain});                                      // older session: filled once
+ assert.equal(calls,1);
+ assert.deepEqual(JSON.parse(fs.readFileSync(file,"utf8")).chain,[[4242,"claude.exe"],[77,"Code.exe"]]);
+ handle("prompt","claude",ev,{chain});handle("stop","claude",ev,{chain});
+ assert.equal(calls,1);
+ handle("start","claude",ev,{chain:()=>{throw Error("no powershell")}}); // a failure keeps the old chain
+ assert.equal(JSON.parse(fs.readFileSync(file,"utf8")).chain.length,2);
+ handle("end","claude",ev);
+});
 test("stale tasks stop timing, while approval prompts wait longer",()=>{
  const s={state:"tool",startedAt:1,ts:1};
  assert.equal(core.effective(s,902).startedAt,0);
@@ -82,7 +125,16 @@ test("malformed records and bad IDs do not become sessions",()=>{
  for(const id of ["","..","../invalid","a/b"])handle("prompt","claude",{session_id:id});
  fs.writeFileSync(path.join(core.SESSIONS_DIR,"bad"),'{"state":');
  fs.writeFileSync(path.join(core.SESSIONS_DIR,"temp.tmp"),'{"state":"tool"}');
+ fs.writeFileSync(path.join(core.SESSIONS_DIR,"list"),'[1]');
+ fs.writeFileSync(path.join(core.SESSIONS_DIR,"unknown"),'{"state":"bogus","ts":1}');
  assert.equal(core.snapshot().count,0);
+ // A non-numeric timestamp must read as stale, not as a task that works forever.
+ const badTs=path.join(core.SESSIONS_DIR,"badts");
+ fs.writeFileSync(badTs,'{"state":"tool","ts":"abc"}');
+ const snap=core.snapshot();
+ assert.equal(snap.active,0);
+ assert.equal(snap.best.state,"idle");
+ for(const f of ["bad","temp.tmp","list","unknown","badts"])fs.rmSync(path.join(core.SESSIONS_DIR,f),{force:true});
 });
 test("Claude message deduplication, split lines and daily rollovers",()=>{
  const f=sample("claude",claude("one",3));

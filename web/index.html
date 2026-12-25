@@ -74,6 +74,7 @@ nav{margin-left:auto;gap:4px!important}
 .legend{gap:16px;margin-top:7px;flex-wrap:wrap;font-size:11px;color:var(--muted)}
 .legend span{display:flex;align-items:center;gap:6px}
 .legend i{height:8px;width:8px;border-radius:3px}
+.waitLine{margin:6px 0 0;display:flex;align-items:center;gap:6px}.waitLine:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--warm);flex:none}
 .claude{--agent:var(--orange)}.codex{--agent:var(--accent)}.gemini{--agent:var(--violet)}
 .legend i,.stack i{background:var(--agent)}.provider{color:var(--agent);height:22px;width:22px;flex:none}
 .session{margin-top:18px;overflow:hidden}
@@ -228,6 +229,7 @@ code{white-space:pre-wrap;line-height:1.8}
    <div class="line"><span class="total" id="total">—</span><span class="sub" id="estimate">estimated</span></div>
    <div class="chart" id="chart" aria-label="Daily token use over seven days"></div>
    <div class="legend line"><span><i class="claude"></i>Claude Code</span><span><i class="codex"></i>Codex</span><span><i class="gemini"></i>Gemini CLI</span></div>
+   <p class="sub waitLine" id="waitLine" hidden></p>
   </section>
  </div>
  <section class="session card" id="sessionCard">
@@ -258,6 +260,7 @@ code{white-space:pre-wrap;line-height:1.8}
   <label class="setting line spread">Compact widget<input type="checkbox" id="compact"></label>
   <label class="setting line spread">Hide task descriptions<input type="checkbox" id="privacy"></label>
   <label class="setting line spread">Reduce motion<input type="checkbox" id="reduced"></label>
+  <label class="setting line spread">Notify me when an approval waits 30 seconds<input type="checkbox" id="notify"></label>
   <div class="line spread dialogActions"><button class="secondary" id="reset">Reset widget position</button><button id="sources" class="link">Data source</button></div>
   <p class="sub">Watchwick · © 2026 Nidhin · All rights reserved</p>
  </div>
@@ -306,15 +309,17 @@ function html(el,value){if(el._html!==value){el.innerHTML=value;el._html=value}}
 const num = n => n.toLocaleString("en-US");
 const fmt = n => !n ? "—" : n>=1000000 ? (n/1000000).toFixed(2)+"M" : n>=1000 ? (n/1000).toFixed(1)+"k" : num(n);
 const time = () => Math.floor(Date.now()/1000);
+const waitStart = s => s.state==="permission" ? s.waitSince||s.ts||0 : 0;
 function duration(s){
- if(!s || (!s.startedAt && !s.turnMs)) return "—";
- const sec = Math.max(0,s.startedAt ? time()-s.startedAt : Math.round(s.turnMs/1000));
+ if(!s || (!s.startedAt && !s.turnMs && !waitStart(s))) return "—";
+ const since = waitStart(s)||s.startedAt;
+ const sec = Math.max(0,since ? time()-since : Math.round(s.turnMs/1000));
  const pad = v=>String(Math.floor(v)).padStart(2,"0");
  return (sec>=3600 ? pad(sec/3600)+":" : "")+pad(sec%3600/60)+":"+pad(sec%60);
 }
 const read = key => {try{return JSON.parse(localStorage.getItem("pulse."+key))}catch{return null}};
 function save(key,value){try{localStorage.setItem("pulse."+key,JSON.stringify(value))}catch{}}
-let prefs = {theme:"dark",animation:"bars",compact:false,privacy:false,reduced:false,...read("prefs")};
+let prefs = {theme:"dark",animation:"bars",compact:false,privacy:false,reduced:false,notify:false,...read("prefs")};
 if(!["bars","orbit","spark","ring","sprout"].includes(prefs.animation))prefs.animation="bars";
 let mode, feed, demoTimer, sound=false, audio, pinned=null, focused=null, view="overview", day=6, weekly=false;
 let data = {sessions:[],names:{},history:[],active:0};
@@ -332,6 +337,7 @@ function preferences(){
  html($("theme"),svg(light?"moon":"sun"));
  $("animation").value=prefs.animation;
  for(const k of ["compact","privacy","reduced"]) $(k).checked=!!prefs[k];
+ $("notify").checked=!!prefs.notify&&window.Notification?.permission==="granted";
  $("island").classList.toggle("compact",prefs.compact);
  save("prefs",prefs); render(); refreshWave(); place();
 }
@@ -394,7 +400,8 @@ document.addEventListener("visibilitychange",refreshWave);
 systemMotion.addEventListener("change",refreshWave);
 
 function project(s){return data.names?.[s.sessionId]||s.project||"Session"}
-function task(s){return prefs.privacy ? words[s.state] : s.label || words[s.state]}
+function statusWord(s){return s.state==="idle"&&s.label==="Interrupted"?"Interrupted":words[s.state]||"Idle"}
+function task(s){return prefs.privacy ? statusWord(s) : s.label || statusWord(s)}
 function renderFocus(){
  const s=focused=data.sessions.find(s=>s.sessionId===pinned)||data.sessions[0]||{state:"idle"};
  const st=Object.hasOwn(words,s.state)?s.state:"idle";
@@ -403,7 +410,7 @@ function renderFocus(){
  const changed=$("focus").dataset.state!==st;
  $("focus").dataset.state=$("island").dataset.state=st;
  $("unpin").hidden=!pinned;txt($("follow"),pinned?"Pinned session":"In focus");
- html($("focusStatus"),glyph(st)+words[st]);
+ html($("focusStatus"),glyph(st)+statusWord(s));
  const title=has ? (!prefs.privacy && s.state==="tool" && s.label ? s.label : project(s)) :
    mode==="offline" ? "Connection lost":"Waiting for activity";
  txt($("focusTitle"), title);$("focusTitle").title=title;
@@ -412,7 +419,7 @@ function renderFocus(){
    txt($("focusMeta").lastChild,title===project(s) ? (s.name&&!prefs.privacy?s.name:"Session "+(data.sessions.indexOf(s)+1)) : project(s));
  }else html($("focusMeta"),mode==="offline"?"Trying to reconnect…":"Start a connected coding agent");
  txt($("tokens"),s.tokens?num(s.tokens):"—");txt($("turns"),s.turns||"—");
- txt($("elapsedLabel"),(s.state==="done"||s.state==="error")?"Last turn":"Elapsed");
+ txt($("elapsedLabel"),(s.state==="done"||s.state==="error")?"Last turn":s.state==="permission"?"Waiting on you":"Elapsed");
  html($("miniIcon"),glyph(st));txt($("miniLabel"),has?project(s)+" · "+task(s):title);
  txt($("miniMore"),data.sessions.length>1?"+"+(data.sessions.length-1):"");
  $("miniMore").hidden=data.sessions.length<2;
@@ -446,9 +453,10 @@ function renderRows(){
    if(box.children[i]!==row)box.insertBefore(row,box.children[i]||null);
    row.dataset.state=s.state;row.classList.toggle("pinned",selected);
    txt(row.querySelector("b"),project(s));
-   const desc=(!prefs.privacy && (s.name||s.label)) || (s.entrypoint==="claude-desktop"?"Desktop":"CLI");
+   const desc=(!prefs.privacy && (s.name||s.label)) ||
+     (s.entrypoint==="claude-desktop"||s.entrypoint==="Desktop"?"Desktop":s.entrypoint==="VS Code"?"VS Code":"CLI");
    const subtitle=row.querySelector(".sub");txt(subtitle,desc);subtitle.title=desc;
-   txt(row.querySelector(".status"),words[s.state]);txt(row.querySelector(".tokens"),fmt(s.tokens));
+   txt(row.querySelector(".status"),statusWord(s));txt(row.querySelector(".tokens"),fmt(s.tokens));
    row.querySelector(".tokens").title=s.tokens?num(s.tokens)+" estimated tokens":"No token data";
    const b=row.querySelector("button");
    b.title=(selected?"Unpin ":"Pin ")+project(s);b.setAttribute("aria-label",b.title);b.setAttribute("aria-pressed",selected);
@@ -465,8 +473,27 @@ function timers(){
   const row=entries.get(s.sessionId);if(row)txt(row.querySelector(".duration"),duration(s));
  }
  if($("modal").open&&!$("inspect").hidden)renderInspect();
+ notifyWaits();
 }
 setInterval(timers,1000);
+
+// Opt-in system notification: an approval has waited 30 s while this tab is in the
+// background. One notification per prompt; clicking it brings the tab back and
+// pins the waiting session.
+const notified = new Set();
+function notifyWaits(){
+ if(!prefs.notify||mode!=="live"||window.Notification?.permission!=="granted")return;
+ const due=data.sessions.filter(s=>s.state==="permission"&&waitStart(s)&&time()-waitStart(s)>=30&&!notified.has(s.sessionId+":"+waitStart(s)));
+ if(!due.length||(!document.hidden&&document.hasFocus()))return;
+ for(const s of due)notified.add(s.sessionId+":"+waitStart(s));
+ const title=due.length===1?names[due[0].provider]+" needs approval":due.length+" agents need approval";
+ const body=due.map(s=>project(s)+" · waiting "+duration(s)).join("\n");
+ try{
+  const n=new Notification(title,{body,tag:"watchwick-approval"});
+  n.onclick=()=>{window.focus();pin(due[0].sessionId);n.close()};
+ }catch{}
+}
+function waitText(ms){const m=Math.round(ms/60000);return m<1?"under a minute":m<60?m+" min":Math.floor(m/60)+" h "+(m%60?m%60+" min":"")}
 
 const sum = d=>providers.reduce((a,p)=>a+(d[p]||0),0);
 const dateName = (d,options) => new Date(d.date+"T12:00:00").toLocaleDateString("en-US",options);
@@ -492,6 +519,11 @@ function chart(){
    b.setAttribute("aria-label",b.title);b.setAttribute("aria-pressed",!weekly&&day===i);
    providers.forEach((p,j)=>b.firstChild.children[j].style.height=(100*d[p]/max)+"%");
  });
+ const w=weekly?days.reduce((a,d)=>({ms:a.ms+(d.waitMs||0),n:a.n+(d.waits||0),max:Math.max(a.max,d.waitMax||0)}),{ms:0,n:0,max:0})
+   :{ms:selected.waitMs||0,n:selected.waits||0,max:selected.waitMax||0};
+ $("waitLine").hidden=!w.n;
+ if(w.n){txt($("waitLine"),"Agents waited on you "+waitText(w.ms).trim()+" · "+w.n+" approval"+(w.n===1?"":"s")+(w.n>1?" · longest "+waitText(w.max).trim():""));
+  $("waitLine").title="Time agents spent waiting for your approval, "+label;}
  txt($("breakdown"),"Usage · "+label);txt($("range"),weekly?"Today":"Last 7 days");
  html($("agents"),providers.map(p=>{
   const share=amount?Math.round(selected[p]*100/amount):0;
@@ -513,9 +545,19 @@ function renderInspect(){
  $("pinFocus").onclick=()=>{pin(id);$("modal").close()};
 }
 function render(){renderFocus();renderRows();timers();chart();renderConnected();if($("modal").open&&!$("inspect").hidden)renderInspect()}
+const completedTurns=new Map();
 function ingest(snap){
  const sessions=snap.sessions.map(s=>({...s,provider:Object.hasOwn(names,s.provider)?s.provider:"claude"}));
- if(sessions.some(s=>s.state==="done" && data.sessions.some(old=>old.sessionId===s.sessionId&&["thinking","tool","permission"].includes(old.state))))chime();
+ const previous=new Map(data.sessions.map(s=>[s.sessionId,s.state]));
+ for(const id of completedTurns.keys())if(!previous.has(id))completedTurns.delete(id);
+ let finished=false;
+ for(const s of sessions){
+   if(s.state!=="done")continue;
+   const duplicate=s.turnKey&&completedTurns.get(s.sessionId)===s.turnKey;
+   if(s.turnKey)completedTurns.set(s.sessionId,s.turnKey);
+   if(!duplicate&&["thinking","tool","permission"].includes(previous.get(s.sessionId)))finished=true;
+ }
+ if(finished)chime();
  data={...snap,sessions};render();place();
 }
 function setView(next){
@@ -536,9 +578,11 @@ function setMode(next){
 }
 function sampleWeek(){
  const vals=[[5100,3600,2000],[10400,6500,2600],[6200,6800,2300],[13200,6900,3900],[7200,8200,3400],[12500,10500,4200],[10840,8650,3120]];
+ const waits=[[4,540000,240000],[9,1380000,420000],[3,300000,150000],[11,1860000,360000],[6,720000,210000],[8,1140000,390000],[5,660000,300000]];
  return vals.map(([claude,codex,gemini],i)=>{
+  const [n,ms,max]=waits[i];
   const date=new Date();date.setDate(date.getDate()-6+i);
-  return {date:[date.getFullYear(),String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-"),claude,codex,gemini};
+  return {date:[date.getFullYear(),String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-"),claude,codex,gemini,waitMs:ms,waits:n,waitMax:max};
  });
 }
 function demo(){
@@ -553,7 +597,7 @@ function demo(){
   const a={sessionId:"demo-a",provider:"claude",project:"storefront",name:"Check the checkout flow",state:"tool",label:"Running Playwright tests",tokens:10840,turns:6,startedAt:start+cycle*28-92};
   const b={sessionId:"demo-b",provider:"codex",project:"design-system",name:"Update the theme switcher",state:"thinking",label:"Thinking",tokens:8650,turns:4,startedAt:start+cycle*28-36};
   const c={sessionId:"demo-c",provider:"gemini",project:"docs",name:"Review API examples",state:"done",label:"Completed",tokens:3120,turns:2,turnMs:46000};
-  if(step>=6&&step<12)Object.assign(b,{state:"permission",label:"Needs approval"});
+  if(step>=6&&step<12)Object.assign(b,{state:"permission",label:"Needs approval",waitSince:start+cycle*28+6});
   if(step>=12)Object.assign(b,{state:"tool",label:"Editing theme.ts"});
   if(step>=16)Object.assign(a,{state:"done",label:"Completed",startedAt:0,turnMs:108000});
   if(step>=22)Object.assign(b,{state:"done",label:"Completed",startedAt:0,turnMs:58000});
@@ -610,6 +654,15 @@ for(const k of ["close","settings"])html($(k),svg(k));
 $("settings").onclick=()=>dialog("prefs");
 $("theme").onclick=()=>{prefs.theme=prefs.theme==="dark"?"light":"dark";preferences()};
 for(const k of ["compact","privacy","reduced","animation"])$(k).onchange=()=>{prefs[k]=k==="animation"?$(k).value:$(k).checked;preferences()};
+$("notify").onchange=async()=>{
+ let ok=$("notify").checked;
+ if(ok){
+  if(!window.Notification)ok=false;
+  else if(Notification.permission!=="granted")ok=(await Notification.requestPermission().catch(()=>"denied"))==="granted";
+  if(!ok){$("notice").hidden=false;txt($("notice"),window.Notification?"Notifications are blocked for this page. Allow them in the browser's site settings.":"This browser cannot show notifications.")}
+ }
+ prefs.notify=ok;preferences();
+};
 
 const island=$("island");
 let point=read("position"),press,dragged=false;

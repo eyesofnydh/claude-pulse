@@ -28,7 +28,7 @@ Run only the installer commands for the agents you want to monitor. Preview an i
 
 Restart the selected client and review the new hooks. In Codex CLI, use `/hooks` to review and trust the commands before starting a task. In the Codex app, trust them from its hooks list. Client versions and organization settings may limit hook support. Watchwick does not change trust or permissions.
 
-Codex hooks run only for **local tasks**, where Codex works in a folder on your machine. Examples are the Codex panel in VS Code and a folder workspace in the Codex app. ChatGPT chats and ChatGPT Projects run in the cloud, so they never appear in Watchwick. Codex's own background jobs run inside `CODEX_HOME`, for example memory consolidation, and are ignored.
+Watchwick observes **local activity**. Codex in VS Code, the desktop app and the CLI can report through native hooks or a supported local rollout. The Windows widget [fills gaps in Codex hooks](#local-codex-fallback) automatically. Claude Code and Gemini CLI use their native hooks. Cloud-only conversations without a local event feed cannot appear. Codex background jobs inside `CODEX_HOME` and subagent rollouts are excluded.
 
 The installer saves a first-change backup with the suffix `.bak-pulse` when a settings file already exists. It requires valid JSON. For settings with comments, use the preview output to merge hooks manually. Existing Claude installations can still run `node setup.js install`. Use either the Claude plugin or the installer to avoid duplicate events.
 
@@ -48,7 +48,7 @@ Hook references are available for [Claude Code](https://code.claude.com/docs/en/
 
 | Display | Run from the project folder |
 | --- | --- |
-| Windows floating widget ([details](#windows-widget)) | `pythonw windows\pill.pyw` with Python 3 and Tk |
+| Windows floating widget ([details](#windows-widget)) | `pythonw windows\pill.pyw` with Python 3.10+ and Tk |
 | Terminal status | `node term/glance.js` |
 | Terminal watch | `node term/glance.js --watch` |
 | Local JSON snapshot | `node term/glance.js --json` |
@@ -112,6 +112,26 @@ Scroll the expanded list when many sessions are active. **Ctrl+Alt+P** shows or 
 
 Web and native preferences are independent.
 
+## Local Codex fallback
+
+Start the Windows widget as usual. `windows/pill.pyw` owns one background thread in `windows/codex_monitor.py`. Closing the widget stops that thread and removes the local records it owns. The original `Watchwick-Codex.py` and `.pyw` helpers are no longer needed. Keep only the normal Watchwick shortcut at sign-in. The widget claims the old bridge mutex, so the temporary companion card exits automatically.
+
+1. Native hooks write the primary record in `sessions.d`. A Codex session uses the same `codex--<id>` across the hook, rollout and every display.
+2. The worker looks for `sessions/YYYY/MM/DD/rollout-*.jsonl` under `CODEX_HOME` (default `%USERPROFILE%/.codex`). It checks all date folders about every three seconds so resumed conversations qualify. It polls known files about every 400 ms, reads complete appended lines and handles truncation and file replacement. It tracks up to 64 recently modified files, reads at most the last 2 MiB of a backlog and skips lines larger than 512 KiB.
+3. The worker reads the `session_meta` header and supported `event_msg` and `response_item` events. Task starts, reasoning, tools and explicit endings produce Thinking, Working, Reading files, Editing files, Running command, Completed, Failed, Interrupted or Idle. A tool wrapped by a generic executor can show Working. Watchwick never guesses approval requests from a delay, message text or a command. Only an explicit permission event raises a fallback approval.
+4. A 1.5-second grace period allows hooks to arrive. A missing step can be filled even if a previous hook was received. `sessions.d/local-codex--<id>` contains a small atomic snapshot. It can supersede only the native timestamp and state it was evaluated against. A fresh native hook wins immediately. `SessionEnd` leaves an ID and close time in `codex-ended.d` to prevent replays after restart. The running monitor prunes old markers.
+5. The widget and `core/state.js` merge records before sorting, counting and notifying. The web dashboard and terminal read the same merged state. Live token counts take the larger cumulative reading once. Only native hooks update the seven-day chart, so fallback-only activity can be missing from history. Toast and sound settings remain independent for the Windows widget and each browser tab.
+
+The fallback keeps local IDs, a hashed turn ID or timestamp, the project folder's last component, client, fixed status labels, timing and cumulative counts. It makes no network requests and stores no prompt, message, tool argument, command output, credential or transcript path. The normal hook records have their own fields described below. The Windows jump-to-window feature takes a short Win32 process snapshot at session start, or once at Stop for an older session. `PULSE_NO_CHAIN=1` disables that optional lookup.
+
+### Troubleshooting Codex
+
+- Run `python windows\codex_monitor.py --check` for a read-only, seven-day comparison by client. It prints only counts. A closed session may have removed its hook record. An empty result can mean the client uses another profile, writes no local rollout, or the file has no supported events.
+- For a live check, start a local task in a project folder and run `node term/glance.js`. Compare with the pill and `http://127.0.0.1:7878/` after starting the dashboard. Use the same `CODEX_HOME` for Codex and the pill, and the same `PULSE_DIR` for all displays and hooks. If the profile is read-only the pill can still show in-memory fallback activity, but other displays cannot see those updates.
+- Review the registered hook commands in the client if an installation moved. The fallback does not install or approve hooks. After updating Watchwick, quit the prior pill from the footer and open its normal Startup shortcut. A second launch while the pill is running exits without changing settings.
+- A legacy `after_agent` or `notify` path warning is separate from Watchwick's eight Codex hooks. Inspect the top-level `notify` program and any nested `--previous-notify` chain in the client's configuration. A versioned binary can disappear after an update while the outer program and other handlers still exist. Repair the stale target through the owning integration. Preserve other handlers and hook trust entries. Watchwick never rewrites this chain.
+- Abrupt exits without a terminal event time out to idle. A turn that starts and ends between polls may have no audible completion. The widget only alerts for a transition it observed. Oversized, unsupported or cloud-only events cannot be reconstructed.
+
 ## What stays on disk
 
 The default data folder is `~/.claude/pulse`. Set `PULSE_DIR` consistently for the agent and each display to use a separate folder.
@@ -130,4 +150,10 @@ The session number can include earlier conversation context. The daily chart rec
 
 ## Verification
 
-Run `node test/watchwick.test.js` to test hook events, installer changes, transcript counters, stale sessions, terminal output, HTTP responses and live updates with temporary data. No connected account is required.
+These checks use temporary profiles and need no connected account.
+
+| Command | Coverage |
+| --- | --- |
+| `npm test` | Hook events, installer, usage, handoff, terminal, dashboard API, stream and chimes |
+| `python -B -m unittest discover -s test -v` | Rollout parsing, multiple clients, privacy, delayed events, recovery and shutdown |
+| `python -B test/windows_smoke.py -v` | Windows desktop only. Runs a real Tk pill with fixture events, compares the dashboard and terminal, and counts intercepted sound and notification calls |

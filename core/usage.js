@@ -16,7 +16,7 @@ function week(date = new Date()) {
   return Array.from({length:7}, (_, i) => {
     const d = new Date(date);
     d.setDate(d.getDate() + i - 6);
-    return {date:key(d), claude:0, codex:0, gemini:0};
+    return {date:key(d), claude:0, codex:0, gemini:0, waitMs:0, waits:0, waitMax:0};
   });
 }
 
@@ -121,6 +121,22 @@ function record(provider, id, transcript, baseline = false, date = new Date()) {
   return cursor.total;
 }
 
+// Time an agent sat on an approval prompt, per session and day. Numbers only:
+// total milliseconds, how many prompts, and the longest single wait.
+function recordWait(provider, id, ms, date = new Date()) {
+  ms = number(Math.round(ms));
+  if (!ms || !providers.includes(provider)) return;
+  const file = path.join(directory, hash(provider + "/" + id) + ".json");
+  const entry = readJSON(file,{provider,days:{}});
+  const today = key(date), oldest = week(date)[0].date;
+  const waits = entry.waits && typeof entry.waits === "object" ? entry.waits : {};
+  const day = waits[today] || {ms:0, n:0, max:0};
+  waits[today] = {ms:number(day.ms) + ms, n:number(day.n) + 1, max:Math.max(number(day.max), ms)};
+  for (const d in waits) if (d < oldest) delete waits[d];
+  entry.waits = waits;
+  saveJSON(file,entry);
+}
+
 function history(date = new Date()) {
   const days = week(date);
   let files;
@@ -129,8 +145,12 @@ function history(date = new Date()) {
     if (!/^[a-f0-9]{32}\.json$/.test(file)) continue;
     const entry = readJSON(path.join(directory,file),null);
     if (!providers.includes(entry?.provider)) continue;
-    for (const d of days) d[entry.provider] += number(entry.days?.[d.date]);
+    for (const d of days) {
+      d[entry.provider] += number(entry.days?.[d.date]);
+      const w = entry.waits?.[d.date];
+      if (w) { d.waitMs += number(w.ms); d.waits += number(w.n); d.waitMax = Math.max(d.waitMax, number(w.max)); }
+    }
   }
   return days;
 }
-module.exports = {record, history, key, directory, readJSON, saveJSON};
+module.exports = {record, recordWait, history, key, directory, readJSON, saveJSON};

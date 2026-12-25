@@ -10,8 +10,11 @@ const PAGE = path.join(__dirname,"..","web","index.html");
 // Share one stream source across tabs. Never send working directories,
 // transcript paths, raw tool input or the full on-disk record to the web client.
 function publicState(s) {
-  const {sessionId,provider="claude",state,label,project,name,startedAt,ts,tokens,turns,turnMs,entrypoint} = s;
-  return {sessionId,provider,state,label,project,name,startedAt,ts,tokens,turns,turnMs,entrypoint};
+  const {sessionId,provider="claude",state,label,project,name,startedAt,ts,tokens,turns,turnMs,entrypoint,
+    waitSince=0,waitMs=0,waits=0} = s;
+  return {sessionId,provider:["claude","codex","gemini"].includes(provider) ? provider : "claude",
+    state,label,project,name,startedAt,ts,tokens,turns,turnMs,entrypoint,waitSince,waitMs,waits,
+    turnKey:s.turnKey};
 }
 function createServer() {
   const clients = new Set();
