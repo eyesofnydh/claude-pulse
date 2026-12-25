@@ -16,6 +16,7 @@
 // =============================================================================
 "use strict";
 const core = require("../core/state.js");
+const usage = require("../core/usage.js");
 
 // ANSI colours (skipped when not a TTY and not forced, so tmux gets clean text
 // unless you want colour — tmux has its own #[fg=...] markup anyway).
@@ -50,10 +51,12 @@ function line(frame = 0, style = "dots") {
     text = b.label || (b.state === "tool" ? "working" : "thinking");
   }
   else if (b.state === "done") { icon = GLYPH.done; color = GREEN; text = "done"; }
-  else { icon = GLYPH.idle; color = DIM; text = "idle"; }
+  else { icon = GLYPH.idle; color = DIM; text = b.label === "Interrupted" ? "interrupted" : "idle"; }
 
   const parts = [c(color, icon) + " " + c(color, text)];
-  const dur = b.startedAt ? fmtDur(now - b.startedAt) : "";
+  // While an approval is open, the clock shows how long it has waited on you.
+  const since = b.state === "permission" ? b.waitSince || b.ts : b.startedAt;
+  const dur = since ? fmtDur(now - since) : "";
   if (dur) parts.push(c(DIM, dur));
   const tok = fmtTok(b.tokens);
   if (tok) parts.push(c(DIM, tok + " tok"));
@@ -75,13 +78,17 @@ function block(frame, style) {
     else { icon = "·"; color = DIM; }
     const name = (s.name || s.project || "session").padEnd(28).slice(0, 28);
     const where = (snap.names[s.sessionId] || s.project || "").padEnd(14).slice(0, 14);
-    const right = s.state === "permission" ? c(AMBER, "needs approval")
+    const right = s.state === "permission" ? c(AMBER, ("approval " + fmtDur(now - (s.waitSince || s.ts || now))).trim())
       : s.state === "error" ? c(RED, "failed")
-      : s.startedAt ? fmtDur(now - s.startedAt) : "";
+      : s.state === "done" ? c(GREEN, "done")
+      : s.label === "Interrupted" ? "interrupted"
+      : [s.label,s.startedAt ? fmtDur(now - s.startedAt) : ""].filter(Boolean).join(" ");
     const surface = provider(s);
     return `  ${c(color, icon)} ${name} ${c(DIM, where)} ${right.padStart(14)} ${c(DIM, surface)}`;
   });
-  const head = c(ORANGE, "Watchwick") + c(DIM, `  ${snap.count} session${snap.count === 1 ? "" : "s"}, ${snap.active} active`);
+  const today = usage.history().at(-1);
+  const waited = today.waits ? `, waited on you ${fmtDur(Math.round(today.waitMs / 1000))} today (${today.waits}×)` : "";
+  const head = c(ORANGE, "Watchwick") + c(DIM, `  ${snap.count} session${snap.count === 1 ? "" : "s"}, ${snap.active} active${waited}`);
   return [head, ...(rows.length ? rows : [c(DIM, "  no live sessions")])].join("\n");
 }
 

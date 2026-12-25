@@ -16,8 +16,8 @@
 //         transcript, entrypoint, pid, started, startedAt, ts,
 //         tokens, turns }                         <- tokens/turns are our extras
 //
-//   That's the ENTIRE contract. The hooks are the only writers; every renderer
-//   is a reader. Because the renderer is just "read files -> draw", you can
+//   Hooks own the original files. The Windows monitor can write a local-codex--
+//   sidecar. Merge these by session ID before ranking or counting. You can
 //   swap in any UI you like without touching the engine. That's why we can have
 //   a web page, a terminal line and a Mac menu bar all at once.
 //
@@ -76,11 +76,40 @@ function load() {
       const s = JSON.parse(txt);
       if (!s || typeof s !== "object" || Array.isArray(s) ||
           !["thinking","tool","idle","done","error","permission","waiting"].includes(s.state)) continue;
-      if (!s.sessionId) s.sessionId = f; // filename is the id, belt and braces
+      if (typeof s.sessionId !== "string" || !s.sessionId) s.sessionId = f;
+      if (!Number.isFinite(s.ts)) s.ts = 0; // a bad timestamp reads as stale, never "working" forever
       out.push(s);
     } catch {}
   }
-  return out;
+  return mergeSessions(out);
+}
+
+// Same contract as windows/codex_monitor.py. A fallback may fill a gap only
+// against the precise native revision it observed. A late hook wins even if
+// both records exist and the hook is lower on the activity priority ladder.
+function mergeSessions(rows) {
+  const hooks = new Map(), local = new Map();
+  const number = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
+  for (const s of rows) {
+    const index = ["watchwick-local-v1","watchwick-local-v2"].includes(s.observer) ? local : hooks;
+    const old = index.get(s.sessionId);
+    if (!old || s.ts >= old.ts) index.set(s.sessionId, s);
+  }
+  for (const [sid,row] of local) {
+    const hook = hooks.get(sid);
+    if (!hook) {
+      if (!row.against) hooks.set(sid,row);
+      continue;
+    }
+    const revision = (number(hook.eventMs) || number(hook.ts)*1000) + ":" + hook.state;
+    const fill = row.observer === "watchwick-local-v2" && row.against === revision;
+    const chosen = {...(fill ? row : hook), tokens:Math.max(number(row.tokens),number(hook.tokens))};
+    if (row.entrypoint) chosen.entrypoint = row.entrypoint;
+    if (!chosen.turnKey && row.state === "done" && hook.state === "done") chosen.turnKey = row.turnKey;
+    if (fill && hook.chain) chosen.chain = hook.chain;
+    hooks.set(sid,chosen);
+  }
+  return [...hooks.values()];
 }
 
 // -----------------------------------------------------------------------------
@@ -92,7 +121,7 @@ function load() {
 function effective(s, t = now()) {
   if (s.state === "thinking" || s.state === "tool" || s.state === "permission") {
     const limit = s.state === "permission" ? PERMISSION_STALE_SEC : STALE_SEC;
-    if (t - (s.ts || 0) > limit) return { ...s, state: "idle", label: "", startedAt: 0, turnMs: 0 };
+    if (t - (s.ts || 0) > limit) return { ...s, state: "idle", label: "", startedAt: 0, turnMs: 0, waitSince: 0 };
   }
   return s;
 }
@@ -194,5 +223,5 @@ function snapshot(t = now()) {
 module.exports = {
   ROOT, SESSIONS_DIR,
   STALE_SEC, PERMISSION_STALE_SEC, HIDE_IDLE_AFTER_SEC, PRIORITY,
-  load, effective, aggregate, order, visible, displayNames, snapshot, pri, idle, now,
+  load, mergeSessions, effective, aggregate, order, visible, displayNames, snapshot, pri, idle, now,
 };

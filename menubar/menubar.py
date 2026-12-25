@@ -42,6 +42,9 @@ def now():
 
 
 # ---- core port (mirrors core/state.js) --------------------------------------
+VALID_STATES = ("thinking", "tool", "idle", "done", "error", "permission", "waiting")
+
+
 def load():
     out = []
     try:
@@ -55,7 +58,14 @@ def load():
             if not txt:
                 continue
             s = json.loads(txt)
-            s.setdefault("sessionId", os.path.basename(f))
+            # Same checks as core/state.js load(): a JSON object with a known state.
+            if not isinstance(s, dict) or s.get("state") not in VALID_STATES:
+                continue
+            ts = s.get("ts")
+            if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+                s["ts"] = 0
+            if not s.get("sessionId"):
+                s["sessionId"] = os.path.basename(f)
             out.append(s)
         except (OSError, ValueError):
             pass
@@ -67,7 +77,7 @@ def effective(s, t):
     if st in ("thinking", "tool", "permission"):
         limit = PERMISSION_STALE_SEC if st == "permission" else STALE_SEC
         if t - s.get("ts", 0) > limit:
-            s = dict(s, state="idle", label="", startedAt=0)
+            s = dict(s, state="idle", label="", startedAt=0, turnMs=0, waitSince=0)
     return s
 
 
@@ -82,7 +92,6 @@ def snapshot():
         if cur is None or pri(eff) > pri(cur) or (pri(eff) == pri(cur) and eff.get("ts", 0) > cur.get("ts", 0)):
             by_sid[key] = eff
     alls = sorted(by_sid.values(), key=lambda s: (pri(s), s.get("ts", 0)), reverse=True)
-    active = sum(1 for s in alls if pri(s) >= 2)
 
     def resting(s):
         return s.get("state") not in ("permission", "thinking", "tool")
@@ -91,6 +100,8 @@ def snapshot():
     visible = [s for s in shown if not (resting(s) and t - s.get("ts", 0) > HIDE_IDLE_AFTER_SEC)]
     if not visible and shown:
         visible = [max(shown, key=lambda s: s.get("ts", 0))]
+    # Count only visible sessions, as core/state.js snapshot() does.
+    active = sum(1 for s in visible if pri(s) >= 2)
     return visible[0] if visible else {"state": "idle"}, active, visible, t
 
 

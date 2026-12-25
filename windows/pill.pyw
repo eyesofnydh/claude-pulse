@@ -30,6 +30,8 @@ from ctypes import wintypes
 import winsound
 import tkinter as tk
 import tkinter.font as tkfont
+from process_table import process_table
+from codex_monitor import Monitor, merge_sessions
 
 ROOT = os.environ.get("PULSE_DIR", os.path.join(os.path.expanduser("~"), ".claude", "pulse"))
 SESSIONS_DIR = os.path.join(ROOT, "sessions.d")
@@ -140,6 +142,9 @@ def now():
     return int(time.time())
 
 
+VALID_STATES = ("thinking", "tool", "idle", "done", "error", "permission", "waiting")
+
+
 def load():
     out = []
     for f in glob.glob(os.path.join(SESSIONS_DIR, "*")):
@@ -151,9 +156,16 @@ def load():
             if not txt:
                 continue
             s = json.loads(txt)
-            s.setdefault("sessionId", os.path.basename(f))
+            # Same checks as core/state.js load(): a JSON object with a known state.
+            if not isinstance(s, dict) or s.get("state") not in VALID_STATES:
+                continue
+            ts = s.get("ts")
+            if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not 0 <= ts < 2**53:
+                s["ts"] = 0
+            if not isinstance(s.get("sessionId"), str) or not s.get("sessionId"):
+                s["sessionId"] = os.path.basename(f)
             out.append(s)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             pass
     return out
 
@@ -163,21 +175,14 @@ def effective(s, t):
     if st in ("thinking", "tool", "permission"):
         limit = PERMISSION_STALE_SEC if st == "permission" else STALE_SEC
         if t - s.get("ts", 0) > limit:
-            s = dict(s, state="idle", label="", startedAt=0)
+            s = dict(s, state="idle", label="", startedAt=0, turnMs=0, waitSince=0)
     return s
 
 
-def snapshot():
+def snapshot(extra=()):
     t = now()
-    by_sid = {}
-    for raw in load():
-        eff = effective(raw, t)
-        key = eff.get("sessionId") or id(eff)
-        cur = by_sid.get(key)
-        if cur is None or pri(eff) > pri(cur) or (pri(eff) == pri(cur) and eff.get("ts", 0) > cur.get("ts", 0)):
-            by_sid[key] = eff
-    alls = sorted(by_sid.values(), key=lambda s: (pri(s), s.get("ts", 0)), reverse=True)
-    active = sum(1 for s in alls if pri(s) >= 2)
+    sessions = merge_sessions([*load(), *extra])
+    alls = sorted((effective(s, t) for s in sessions), key=lambda s: (pri(s), s.get("ts", 0)), reverse=True)
 
     def resting(s):
         return s.get("state") not in ("permission", "thinking", "tool")
@@ -186,6 +191,8 @@ def snapshot():
     visible = [s for s in shown if not (resting(s) and t - s.get("ts", 0) > HIDE_IDLE_AFTER_SEC)]
     if not visible and shown:
         visible = [max(shown, key=lambda s: s.get("ts", 0))]
+    # Count only visible sessions, as core/state.js snapshot() does.
+    active = sum(1 for s in visible if pri(s) >= 2)
     return {"best": visible[0] if visible else {"state": "idle"}, "active": active,
             "visible": visible, "count": len(visible), "t": t}
 
@@ -531,9 +538,17 @@ def cursor_pos():
 
 
 def single_instance():
-    kernel32.CreateMutexW(None, False, "Local\\WatchwickPill")
-    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
-        sys.exit(0)
+    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    # Retain both handles for the lifetime of the process. The second name
+    # also tells the original standalone card to exit and blocks a second writer.
+    for name in (r"Local\WatchwickPill", r"Local\WatchwickCodexBridge"):
+        handle = kernel32.CreateMutexW(None, False, name)
+        if not handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            kernel32.CloseHandle(handle)
+            sys.exit(0)
 
 
 def dpi_aware():
@@ -686,6 +701,281 @@ def edge_wave_flat(X, a, b, depth, tail, tin, per=28):
     return [v for u, d in top + bot for v in (X - d, u)]
 
 
+# ---- jump to an agent's window ------------------------------------------------------
+# The hook records the processes above it once per session (processChain in
+# hooks/update.js) as [pid, exe name] pairs, nearest first: e.g. bash.exe (the short-lived
+# hook wrapper), claude.exe, powershell.exe, Code.exe, Code.exe, explorer.exe. To jump,
+# walk that chain, skipping processes that are gone or whose pid now belongs to another
+# program, carry on up through live parents, and focus the first visible window one of
+# them owns: Windows Terminal, VS Code, a classic console window, the Claude app...
+GW_OWNER, GA_ROOTOWNER = 4, 3
+SW_RESTORE = 9
+VK_MENU, KEYEVENTF_KEYUP = 0x12, 0x2
+DWMWA_CLOAKED = 14
+STOP_AT = {"explorer.exe", "svchost.exe", "services.exe", "wininit.exe", "winlogon.exe",
+           "userinit.exe", "sihost.exe", "system", "[system process]"}
+NOTIFY_AFTER = 30                 # seconds an approval waits before a notification
+
+
+WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.GetConsoleWindow.restype = wintypes.HWND
+kernel32.AttachConsole.argtypes = [wintypes.DWORD]
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+user32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
+user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetWindow.restype = wintypes.HWND
+user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.IsIconic.argtypes = [wintypes.HWND]
+user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.BringWindowToTop.argtypes = [wintypes.HWND]
+user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
+try:
+    dwmapi = ctypes.WinDLL("dwmapi")
+    dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+except OSError:                         # pragma: no cover - DWM is always there on 10/11
+    dwmapi = None
+
+
+def app_windows():
+    # pid -> [(hwnd, title)] of visible, titled, top-level app windows, front-most first
+    found, me = {}, os.getpid()
+
+    def visit(h, _):
+        try:
+            if not user32.IsWindowVisible(h) or user32.GetWindow(h, GW_OWNER):
+                return True
+            if user32.GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW:
+                return True
+            n = user32.GetWindowTextLengthW(h)
+            if n <= 0:
+                return True
+            if dwmapi:                      # skip "cloaked" windows (suspended Store apps, other desktops)
+                cloaked = wintypes.DWORD()
+                if dwmapi.DwmGetWindowAttribute(h, DWMWA_CLOAKED, ctypes.byref(cloaked), 4) == 0 and cloaked.value:
+                    return True
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            if pid.value == me:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(h, buf, n + 1)
+            found.setdefault(pid.value, []).append((h, buf.value))
+        except Exception:
+            pass
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(visit), 0)
+    return found
+
+
+def console_window(pid):
+    # The classic console window a process draws into (it belongs to conhost, not the process).
+    # Only when this process has no console of its own (pythonw), so ours is never detached.
+    if kernel32.GetConsoleWindow() or not kernel32.AttachConsole(pid):
+        return None
+    try:
+        h = kernel32.GetConsoleWindow()
+        return h if h and user32.IsWindowVisible(h) else None   # VS Code / Terminal: hidden pseudo-console
+    finally:
+        kernel32.FreeConsole()
+
+
+def find_window(s):
+    chain = s.get("chain") or []
+    if not chain:
+        return None
+    procs, wins = process_table(), app_windows()
+    order, seen = [], set()
+    for item in chain:
+        try:
+            pid, name = int(item[0]), str(item[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        p = procs.get(pid)
+        if p and p[1].lower() == name.lower() and pid not in seen:   # alive, and still the same program
+            order.append(pid)
+            seen.add(pid)
+    pid = order[-1] if order else None
+    while pid is not None and len(order) < 32:                       # beyond the recorded chain
+        parent = procs.get(pid, (0, ""))[0]
+        if not parent or parent not in procs or parent in seen:
+            break
+        order.append(parent)
+        seen.add(parent)
+        pid = parent
+    project = (s.get("project") or "").lower()
+    for pid in order:
+        if procs[pid][1].lower() in STOP_AT:
+            break
+        cands = wins.get(pid)
+        if cands:
+            # one editor process can own many windows: prefer the one titled with the project
+            return next((h for h, title in cands if project and project in title.lower()), cands[0][0])
+        h = console_window(pid)
+        if h:
+            return h
+    return None
+
+
+def is_foreground(h):
+    fg = user32.GetForegroundWindow()
+    return bool(fg) and user32.GetAncestor(fg, GA_ROOTOWNER) == user32.GetAncestor(h, GA_ROOTOWNER)
+
+
+def focus_window(h):
+    if user32.IsIconic(h):
+        user32.ShowWindow(h, SW_RESTORE)
+    if user32.SetForegroundWindow(h):
+        return True
+    # Windows only lets the process that had the last input change the foreground. Joining the
+    # foreground window's input queue for a moment usually satisfies it; a synthetic Alt tap is
+    # the common last resort.
+    fg = user32.GetForegroundWindow()
+    fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+    me = kernel32.GetCurrentThreadId()
+    if fg_tid and fg_tid != me and user32.AttachThreadInput(me, fg_tid, True):
+        try:
+            user32.BringWindowToTop(h)
+            if user32.SetForegroundWindow(h):
+                return True
+        finally:
+            user32.AttachThreadInput(me, fg_tid, False)
+    user32.keybd_event(VK_MENU, 0, 0, 0)
+    user32.keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0)
+    return bool(user32.SetForegroundWindow(h))
+
+
+# ---- Windows notifications -------------------------------------------------------------
+# A tray icon that exists only while a notification is up: Shell_NotifyIcon's balloon is
+# shown as a regular Windows notification on 10/11, and a click on it comes back to our
+# message window (Tk's event loop dispatches it), so it can jump to the waiting agent.
+class NOTIFYICONDATAW(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("hWnd", wintypes.HWND), ("uID", wintypes.UINT),
+                ("uFlags", wintypes.UINT), ("uCallbackMessage", wintypes.UINT), ("hIcon", wintypes.HICON),
+                ("szTip", ctypes.c_wchar * 128), ("dwState", wintypes.DWORD), ("dwStateMask", wintypes.DWORD),
+                ("szInfo", ctypes.c_wchar * 256), ("uVersion", wintypes.UINT), ("szInfoTitle", ctypes.c_wchar * 64),
+                ("dwInfoFlags", wintypes.DWORD), ("guidItem", ctypes.c_byte * 16), ("hBalloonIcon", wintypes.HICON)]
+
+
+LRESULT = ctypes.c_ssize_t
+WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+shell32.Shell_NotifyIconW.argtypes = [wintypes.DWORD, ctypes.POINTER(NOTIFYICONDATAW)]
+user32.DefWindowProcW.restype = LRESULT
+user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.LoadIconW.restype = wintypes.HICON
+user32.LoadIconW.argtypes = [wintypes.HINSTANCE, ctypes.c_void_p]
+user32.DestroyWindow.argtypes = [wintypes.HWND]
+NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETVERSION = 0, 1, 2, 4
+NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 0x1, 0x2, 0x4, 0x10
+NIIF_INFO, NIIF_NOSOUND = 0x1, 0x10
+NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK = 0x403, 0x404, 0x405
+HWND_MESSAGE = -3
+IDI_APPLICATION = 32512
+
+
+class Notifier:
+    MSG = 0x8000 + 0x57                   # WM_APP + a private number
+
+    def __init__(self, on_click):
+        self.on_click = on_click
+        self.hwnd = None
+        self.added = False
+        self.payload = None
+        try:
+            self._proc = WNDPROC(self._wndproc)          # keep the callback alive
+            hinst = kernel32.GetModuleHandleW(None)
+            wc = WNDCLASSEXW()
+            wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+            wc.lpfnWndProc = ctypes.cast(self._proc, ctypes.c_void_p).value
+            wc.hInstance = hinst
+            wc.lpszClassName = "WatchwickNotify"
+            user32.RegisterClassExW(ctypes.byref(wc))
+            self._wc = wc
+            self.hwnd = user32.CreateWindowExW(0, "WatchwickNotify", "Watchwick", 0, 0, 0, 0, 0,
+                                               ctypes.c_void_p(HWND_MESSAGE), None, hinst, None) or None
+        except Exception:
+            self.hwnd = None
+
+    def _nid(self):
+        nid = NOTIFYICONDATAW()
+        nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+        nid.hWnd = self.hwnd
+        nid.uID = 1
+        return nid
+
+    def show(self, title, text, payload, sound=True):
+        if not self.hwnd:
+            return False
+        if not self.added:
+            nid = self._nid()
+            nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
+            nid.uCallbackMessage = self.MSG
+            nid.hIcon = user32.LoadIconW(None, ctypes.c_void_p(IDI_APPLICATION))
+            nid.szTip = "Watchwick"
+            if not shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid)):
+                return False
+            nid.uVersion = 4                                  # NOTIFYICON_VERSION_4: event in LOWORD(lParam)
+            shell32.Shell_NotifyIconW(NIM_SETVERSION, ctypes.byref(nid))
+            self.added = True
+        nid = self._nid()
+        nid.uFlags = NIF_INFO
+        nid.szInfoTitle = title[:63]
+        nid.szInfo = text[:255]
+        nid.dwInfoFlags = NIIF_INFO | (0 if sound else NIIF_NOSOUND)
+        self.payload = payload
+        return bool(shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(nid)))
+
+    def remove(self):
+        if self.added:
+            shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self._nid()))
+            self.added = False
+
+    def close(self):
+        self.remove()
+        if self.hwnd:
+            user32.DestroyWindow(self.hwnd)
+            self.hwnd = None
+
+    def _wndproc(self, h, msg, wp, lp):
+        if msg == self.MSG:
+            ev = lp & 0xFFFF
+            if ev == NIN_BALLOONUSERCLICK:
+                payload, self.payload = self.payload, None
+                self.remove()
+                try:
+                    self.on_click(payload)
+                except Exception:
+                    pass
+            elif ev in (NIN_BALLOONTIMEOUT, NIN_BALLOONHIDE):
+                self.remove()                                 # no tray icon left behind
+            return 0
+        return user32.DefWindowProcW(h, msg, wp, lp)
+
+
+# ---- time spent waiting on you (written by the hooks, see recordWait in core/usage.js) ----
+def waits_today():
+    day = time.strftime("%Y-%m-%d")
+    total, count = 0, 0
+    for f in glob.glob(os.path.join(ROOT, "usage.d", "*.json")):
+        try:
+            with open(f, "r", encoding="utf-8") as fh:
+                w = (json.load(fh).get("waits") or {}).get(day) or {}
+            ms, n = w.get("ms", 0), w.get("n", 0)
+            if isinstance(ms, (int, float)) and isinstance(n, int) and ms > 0 and n > 0:
+                total, count = total + ms, count + n
+        except (OSError, ValueError, AttributeError):
+            pass
+    return total, count
+
+
 # ---- the pill --------------------------------------------------------------------
 class Pill:
     def __init__(self):
@@ -722,8 +1012,9 @@ class Pill:
         self.expanded = False          # logical target (list requested)
         self.exp = 0.0                 # eased 0..1 animation progress
         self.pinned = False            # click-pinned open vs hover-peek
-        self.snap = snapshot()
-        self.last_load = time.time()
+        self.snap = {"best": {"state": "idle"}, "active": 0, "visible": [], "count": 0, "t": now()}
+        self.monitor = Monitor(os.getenv("CODEX_HOME") or os.path.expanduser("~/.codex"), ROOT)
+        self.completed = {}
         self.geom = None
         self.hits = []
         self.foot_btns = []            # footer icons: (x0, y0, x1, y1, glyph, colour, hover label)
@@ -777,6 +1068,13 @@ class Pill:
         self.bursts = []               # New Year's Eve confetti bursts
         self._burst_t = time.monotonic()
         self.toggle_event = threading.Event()
+        self.notifier = Notifier(self.on_notify_click)   # Windows notification for a long approval wait
+        self.notified = set()          # once per continuous approval, even across source changes
+        self.wait_check_t = 0.0        # last time open approvals were checked against the foreground
+        self.note = None               # (text, until) short message in the footer, e.g. a failed jump
+        self.row_rects = []            # expanded list: (x0, y0, x1, y1) per session row, for the hand cursor
+        self._waits = (0.0, (0, 0))    # (checked at, waits_today()) — read from disk every few seconds
+        r.bind("<Destroy>", lambda e: self.notifier.close() if e.widget is r else None)
 
         c = self.c
         c.bind("<ButtonPress-1>", self.on_press)
@@ -791,6 +1089,7 @@ class Pill:
         self.render()
         r.update_idletasks()
         self.apply_style()
+        self.monitor.start(snapshot)
         threading.Thread(target=self._hotkey_loop, daemon=True).start()
         r.after(60, self.tick)
         r.after(2000, self.keep_top)
@@ -899,7 +1198,7 @@ class Pill:
         mascot = mascot_kind(b) if has else None
         proj = clip(b.get("project", ""), 24)
         if st == "permission":
-            word, color, parts = "Needs approval", AMBER, [proj]
+            word, color, parts = "Needs approval", AMBER, [proj, fmt_dur(t - self.wait_since(b))]
         elif st in FAIL:
             word, color, parts = "Failed", RED, [proj, clip(b.get("label", ""), 30)]
         elif st in BUSY:
@@ -909,6 +1208,8 @@ class Pill:
             parts = [lab, proj, fmt_dur(t - b["startedAt"]) if b.get("startedAt") else ""]
         elif st == "done":
             word, color, parts = "Done", OK, [proj, fmt_dur((b.get("turnMs") or 0) / 1000)]
+        elif b.get("label") == "Interrupted":
+            word, color, parts = "Interrupted", DIM, [proj]
         else:
             word, color, parts = ("Idle" if sn["count"] else "No sessions"), DIM, []
         if has and not mascot:              # agents without a mascot keep a text name
@@ -1554,7 +1855,8 @@ class Pill:
         # A slot shows its state word only while it matters: working, waiting on you, failed,
         # or finished in the last 30s. Calm slots shrink to just the mascot, keeping the dock slim.
         st = s.get("state", "idle")
-        return st in ATTENTION or (st == "done" and self.snap["t"] - s.get("ts", 0) <= 30)
+        return st in ATTENTION or ((st == "done" or s.get("label") == "Interrupted")
+                                   and self.snap["t"] - s.get("ts", 0) <= 30)
 
     def slot_h(self, s):
         return self.S(56) if self.slot_loud(s) else self.S(32)
@@ -1615,7 +1917,7 @@ class Pill:
         if st in BUSY and s.get("startedAt"):
             return fmt_short(t - s["startedAt"])
         if st == "permission":
-            return fmt_short(t - s.get("ts", t))
+            return fmt_short(t - self.wait_since(s))
         if st == "done" and s.get("turnMs"):
             return fmt_short(s["turnMs"] / 1000)
         return ""
@@ -1660,6 +1962,8 @@ class Pill:
             if loud and h >= S(42):
                 fade = (h - S(32)) / max(1, self.slot_h(s) - S(32))
                 word, col = words.get(sst, ("Idle", FAINT))
+                if s.get("label") == "Interrupted":
+                    word = "Stopped"
                 c.create_text(cx, y + S(36), text=word, fill=lerp_color(PANEL, col, fade), font=self.f_tiny)
                 el = self.slot_elapsed(s)
                 if el and h >= S(52):
@@ -1753,6 +2057,7 @@ class Pill:
     def _draw_expanded(self, bx0, bx1, byTop, byBot, head_h, foot_h, row_h, rows, agent_view=None, highlight=False):
         S, c = self.S, self.c
         sn = self.snap
+        self.row_rects = []
         hy = byTop + head_h / 2
         if agent_view:                               # one agent's sessions (opened from its side slot)
             title = agent({"provider": agent_view})
@@ -1782,10 +2087,13 @@ class Pill:
                     tint = lerp_color(PANEL, RED, 0.14)
                 c.create_polygon(rr_flat(bx0 + S(6), y0 + i * row_h + S(3), bx1 - S(6), y0 + (i + 1) * row_h - S(3), S(8)),
                                  fill=tint, outline="", width=0, smooth=True)
+            row = (bx0 + S(6), y0 + i * row_h, bx1 - S(6), y0 + (i + 1) * row_h)
+            self.row_rects.append(row)
+            self.hits.append(row + ((lambda s=s: self.jump(s)),))   # click a session: open its window
             self.moving.append((bx0 + S(22), cy, sst, S(6), self.pop_progress(s.get("sessionId")), None))
             self.glyph(*self.moving[-1])
             if sst == "permission":
-                rtext, rc = "needs approval", AMBER
+                rtext, rc = "needs approval  ·  " + fmt_short(sn["t"] - self.wait_since(s)), AMBER
             elif sst in FAIL:
                 rtext, rc = "failed", RED
             elif sst in BUSY:
@@ -1794,7 +2102,7 @@ class Pill:
             elif sst == "done":
                 rtext, rc = "done" + (f"  ·  {fmt_dur((s.get('turnMs') or 0) / 1000)}" if s.get("turnMs") else ""), OK
             else:
-                rtext, rc = "idle", FAINT
+                rtext, rc = ("interrupted" if s.get("label") == "Interrupted" else "idle"), FAINT
             if s.get("tokens"):
                 tok = fmt_tok(s["tokens"]) + " tok"
                 rtext = (rtext + "  ·  " + tok) if rtext else tok
@@ -1838,6 +2146,7 @@ class Pill:
             ("Festive on" if on("festive") else "Festive off", lambda: self.option("festive")),
             ("Peek on" if on("peek") else "Peek off", lambda: self.option("peek")),
             ("Toasts on" if on("toasts") else "Toasts off", lambda: self.option("toasts")),
+            ("Notify on" if on("notify") else "Notify off", lambda: self.option("notify")),
             ("Reset", reset),
             ("Quit", self.root.destroy),
         ]
@@ -1877,6 +2186,7 @@ class Pill:
             tog("festive", "Festive", "", ""),        # filled star / outline star
             tog("peek", "Peek", ""),                        # side pane with an arrow
             tog("toasts", "Toasts", ""),                    # speech bubble
+            tog("notify", "Notify when an approval waits 30s", "\uEA8F", "\uE7ED"),   # bell / bell off
         ]
         actions = [
             ("", None, "Reset position", reset),            # circular refresh arrow
@@ -1909,8 +2219,9 @@ class Pill:
         lx, ly, lw = self.foot_label
         tags = ("motion", "foothover")
         if self.foot_hover is None:
-            c.create_text(lx, ly, text=fit("Settings", self.f_row, lw), anchor="w",
-                          fill=FAINT, font=self.f_row, tags=tags)
+            text, col = self.foot_idle_text()
+            c.create_text(lx, ly, text=fit(text, self.f_row, lw), anchor="w",
+                          fill=col, font=self.f_row, tags=tags)
             return
         x0, y0, x1, y1, g, col, label = self.foot_btns[self.foot_hover]
         c.create_polygon(rr_flat(x0 + S(2), y0 + S(1), x1 - S(2), y1 - S(1), S(7)),
@@ -1983,18 +2294,23 @@ class Pill:
                 save_prefs(self.prefs)
 
         finished = []                              # sessions that completed since the last load
-        if time.time() - self.last_load > 0.4:
+        current = self.monitor.latest
+        if current is not None and current is not self.snap:
             previous = {s.get("sessionId"): s.get("state") for s in self.snap["visible"]}
-            self.snap = snapshot()
+            self.snap = current
+            self.completed = {k: v for k, v in self.completed.items() if k in previous}
             for s in self.snap["visible"]:
                 sid = s.get("sessionId")
-                if s.get("state") == "done" and previous.get(sid) in ATTENTION:
+                if s.get("state") != "done":
+                    continue
+                key = s.get("turnKey")
+                duplicate = key and self.completed.get(sid) == key
+                if key:
+                    self.completed[sid] = key
+                if not duplicate and previous.get(sid) in BUSY + ("permission",):
                     self.pop[sid] = time.monotonic()
                     finished.append(s)
-            if self.prefs.get("sound") and any(
-                s.get("state") == "done" and previous.get(s.get("sessionId")) in ATTENTION
-                for s in self.snap["visible"]
-            ):
+            if self.prefs.get("sound") and finished:
                 if self.prefs.get("festive"):
                     play_jingle()                      # sleigh bells for the season
                 else:
@@ -2002,7 +2318,7 @@ class Pill:
                         winsound.PlaySound("SystemAsterisk", winsound.SND_ALIAS | winsound.SND_ASYNC)
                     except RuntimeError:
                         pass
-            self.last_load = time.time()
+            self.check_waits()
             if self.tip_for:                       # keep an open details card current
                 self.show_tip(self.tip_for)
             changed = True
@@ -2211,6 +2527,10 @@ class Pill:
     def on_hover(self, e):
         # footer icons: show the label of the one under the cursor (any dock mode)
         self.set_foot_hover(self.foot_hit(e.x, e.y) if self.expanded and not self.press else None)
+        over_row = self.expanded and any(x0 <= e.x <= x1 and y0 <= e.y <= y1 for x0, y0, x1, y1 in self.row_rects)
+        want = "hand2" if over_row else ""
+        if self.c.cget("cursor") != want:
+            self.c.config(cursor=want)
         if self.prefs.get("dock") != "right" or self.expanded or self.press or self.peeked:
             self.hide_tip()
             return
@@ -2260,6 +2580,8 @@ class Pill:
         for s in sessions:
             st = s.get("state", "idle")
             word, col = words.get(st, ("Idle", FAINT))
+            if s.get("label") == "Interrupted":
+                word = "Interrupted"
             el = self.slot_elapsed(s)
             lines.append((clip(s.get("project") or "session", 40), self.f_rowb, TEXT, S(8)))
             lines.append(("  ·  ".join(x for x in (word, el) if x), self.f_meta, col, S(2)))
@@ -2410,6 +2732,79 @@ class Pill:
                 y = ry + fx["byTop"] - gap - H
         return int(max(l, min(x, r - W))), int(max(top, min(y, b - H)))
 
+    # -- approvals: how long one has waited, jump to its window, notify when it waits too long
+    @staticmethod
+    def wait_since(s):
+        return s.get("waitSince") or s.get("ts") or 0
+
+    def jump(self, s):
+        try:
+            h = find_window(s)
+        except Exception:
+            h = None
+        if h and focus_window(h):
+            if self.expanded:
+                self.set_expand(False, pin=False)
+            return
+        try:
+            winsound.MessageBeep(0x40)       # MB_ICONASTERISK
+        except RuntimeError:
+            pass
+        why = "Can't find its window" if s.get("chain") else "Window not known yet: it is recorded at session start"
+        self.note = (why, time.monotonic() + 4)
+        self.root.after(4100, self._draw_foot_hover)
+        self._draw_foot_hover()
+
+    def on_notify_click(self, sid):
+        s = next((x for x in self.snap["visible"] if x.get("sessionId") == sid), None)
+        if s:
+            self.jump(s)
+
+    def check_waits(self):
+        # A notification when an approval has waited NOTIFY_AFTER seconds and you are not already
+        # looking at that agent's window. Once per prompt; several due at once share one.
+        if not self.pref("notify") or self.prefs.get("dnd") or self.force_hidden or not self.notifier.hwnd:
+            return
+        t, now = self.snap["t"], time.monotonic()
+        live = {s.get("sessionId") for s in self.snap["visible"] if s.get("state") == "permission"}
+        self.notified &= live
+        due = [s for s in self.snap["visible"] if s.get("state") == "permission"
+               and s.get("sessionId") not in self.notified
+               and t - self.wait_since(s) >= NOTIFY_AFTER]
+        if not due or now - self.wait_check_t < 2:
+            return
+        self.wait_check_t = now
+        out = []
+        for s in due:
+            try:
+                h = find_window(s)
+            except Exception:
+                h = None
+            if h and is_foreground(h):
+                continue                     # you're looking at it; ask again if you look away
+            self.notified.add(s.get("sessionId"))
+            out.append(s)
+        if not out:
+            return
+        first = out[0]
+        title = f"{agent(first)} needs approval" if len(out) == 1 else f"{len(out)} agents need approval"
+        text = "\n".join(f"{clip(s.get('project') or 'session', 40)}  ·  waiting {fmt_dur(t - self.wait_since(s))}"
+                         for s in out[:3])
+        self.notifier.show(title, text + "\nClick to open it.", first.get("sessionId"), sound=self.pref("sound"))
+
+    def waits(self):
+        if time.monotonic() - self._waits[0] > 5:
+            self._waits = (time.monotonic(), waits_today())
+        return self._waits[1]
+
+    def foot_idle_text(self):
+        if self.note and time.monotonic() < self.note[1]:
+            return self.note[0], AMBER
+        ms, n = self.waits()
+        if n:
+            return f"Waited on you {fmt_dur(ms // 1000) or 'under 1s'} today  ·  {n}×", FAINT
+        return "Click a session to open its window", FAINT
+
     def collapse(self):
         self.leave_job = None
         if self.expanded and not self.pinned:
@@ -2419,4 +2814,8 @@ class Pill:
 if __name__ == "__main__":
     single_instance()
     dpi_aware()
-    Pill().root.mainloop()
+    pill = Pill()
+    try:
+        pill.root.mainloop()
+    finally:
+        pill.monitor.close()
