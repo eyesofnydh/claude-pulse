@@ -7,6 +7,7 @@ const path = require("node:path");
 const { createHash } = require("node:crypto");
 const { execFileSync } = require("node:child_process");
 const { SESSIONS_DIR, PERMISSION_STALE_SEC, now } = require("../core/state");
+const SUBAGENT_TTL = 7200;  // a subagent whose stop never arrived stops counting after 2 hours
 const { readJSON, saveJSON, record, recordWait } = require("../core/usage");
 const labels = new Map(Object.entries({
   Bash:"Running command", PowerShell:"Running command", shell:"Running command",
@@ -14,7 +15,7 @@ const labels = new Map(Object.entries({
   Edit:"Editing", Write:"Writing", MultiEdit:"Editing", NotebookEdit:"Editing",
   apply_patch:"Editing files", replace:"Editing", write_file:"Writing", Read:"Reading",
   read_file:"Reading", Grep:"Searching", Glob:"Searching", search_file_content:"Searching",
-  glob:"Searching", WebFetch:"Browsing web", WebSearch:"Searching web", Task:"Delegating",
+  glob:"Searching", WebFetch:"Browsing web", WebSearch:"Searching web", Task:"Delegating", Agent:"Delegating",
   TodoWrite:"Planning", list_directory:"Reading directory", web_fetch:"Browsing web"
 }));
 const clean = (str,max) => String(str || "").replace(/[\x00-\x1f\x7f\s]+/g," ").trim().slice(0,max);
@@ -51,6 +52,9 @@ function insideCodexHome(cwd) {
 // the widget's Win32 snapshot, without PowerShell, WMI or a persistent helper.
 function processChain() {
   if (process.platform !== "win32" || process.env.PULSE_NO_CHAIN === "1") return [];
+  // The installed app ships its own lookup (no Python needed); from source, Python runs the script.
+  const helper = path.join(__dirname,"..","watchwick-chain.exe");
+  const app = fs.existsSync(helper);
   const script = path.join(__dirname,"..","windows","process_table.py");
   // Some Windows hook hosts disallow child stdio pipes. Redirect just the
   // process names/IDs to a private, exclusive temporary file in the profile.
@@ -58,8 +62,8 @@ function processChain() {
   const temp = path.join(SESSIONS_DIR,"chain-"+process.pid+".tmp");
   const fd = fs.openSync(temp,"wx",0o600);
   try {
-    execFileSync("python.exe",["-I","-S",script,String(process.ppid)],
-      {cwd:__dirname,timeout:500,windowsHide:true,stdio:["ignore",fd,"ignore"]});
+    execFileSync(app ? helper : "python.exe",app ? [String(process.ppid)] : ["-I","-S",script,String(process.ppid)],
+      {cwd:__dirname,timeout:app ? 1500 : 500,windowsHide:true,stdio:["ignore",fd,"ignore"]});
     return JSON.parse(fs.readFileSync(temp,"utf8"));
   } finally {
     fs.closeSync(fd);
@@ -131,11 +135,12 @@ function handle(event,provider,p,opts = {}) {
   }
   switch (event) {
     case "start":
-      Object.assign(data,{started:false,state:"idle",startedAt:0,toolError:0});
+      Object.assign(data,{started:false,state:"idle",startedAt:0,toolError:0,failStreak:0,failTool:"",subagents:[]});
       break;
     case "prompt":
       if (turnKey && turnKey === prev.turnKey && prev.started) return;
       data.state = "thinking"; data.label = "Thinking"; data.startedAt = ts; data.turns++; data.toolError = 0;
+      data.failStreak = 0; data.failTool = "";
       if (!data.name && typeof p.prompt === "string" && !p.prompt.startsWith("<"))
         data.name = clean(p.prompt,60);
       break;
@@ -146,7 +151,29 @@ function handle(event,provider,p,opts = {}) {
     case "post":
       data.state = "thinking"; data.label = "Thinking"; data.startedAt ||= ts;
       data.toolError = toolFailed(p) ? ts : 0;
+      // The same tool failing again and again is one sign of a stuck agent (core/state.js).
+      if (data.toolError) {
+        data.failStreak = prev.failTool === data.tool ? (prev.failStreak || 0) + 1 : 1;
+        data.failTool = data.tool;
+      } else { data.failStreak = 0; data.failTool = ""; }
       break;
+    // Claude subagents (the Task/Agent tool, run in parallel or in the background). Their
+    // start and stop don't change what the main agent is doing: only who is running.
+    case "substart":
+    case "substop": {
+      Object.assign(data,{state:prev.state || "thinking", label:prev.label || "Thinking", tool:prev.tool || ""});
+      const live = (Array.isArray(prev.subagents) ? prev.subagents : [])
+        .filter(a => Array.isArray(a) && typeof a[0] === "string" && ts - a[1] < SUBAGENT_TTL);
+      const aid = clean(p.agent_id,80);
+      if (event === "substart") {
+        if (!aid || !live.some(a => a[0] === aid)) live.push([aid || "anon-" + ts + "-" + live.length, ts]);
+      } else {
+        const at = aid ? live.findIndex(a => a[0] === aid) : live.findIndex(a => a[0].startsWith("anon-"));
+        if (at >= 0) live.splice(at,1);
+      }
+      data.subagents = live.slice(-32);
+      break;
+    }
     case "notify":
       if (!["ToolPermission","permission_prompt"].includes(p.notification_type) &&
           !/\b(permission|approve|allow)\b/i.test(p.message || "")) return;
@@ -165,6 +192,8 @@ function handle(event,provider,p,opts = {}) {
         data.state = "done"; data.label = "Completed";
       }
       if (data.startedAt) data.turnMs = Math.max(0,ts-data.startedAt)*1000;
+      if (data.state === "idle") data.subagents = [];   // an interrupt cancels its subagents
+      data.failStreak = 0; data.failTool = "";
       // Keep the failed flag on an error-stop so a duplicate Stop can't flip it to "Completed".
       data.startedAt = 0; data.toolError = (event === "stop" && prev.toolError) ? prev.toolError : 0;
       break;

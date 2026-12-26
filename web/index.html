@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#111b20">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Watchwick">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
 <title>Watchwick</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23111b20'/%3E%3Cpath d='M4 17h6l4-11 5 20 4-9h5' stroke='%236aefc4' stroke-width='3' fill='none'/%3E%3C/svg%3E">
 <style>
@@ -95,7 +102,7 @@ option{background:var(--raised);color:var(--ink)}
 .project{gap:13px;min-width:0}.project b{font-weight:580;font-size:15px}.project .sub{margin-top:2px}
 .status{font-size:12px;font-weight:550;color:var(--tone);background:color-mix(in srgb,var(--tone) 9%,transparent);border-radius:8px;padding:5px 9px;justify-self:start;gap:7px}
 [data-state=thinking]{--tone:var(--violet)}[data-state=tool]{--tone:var(--accent)}[data-state=permission]{--tone:var(--warm)}
-[data-state=done]{--tone:var(--blue)}[data-state=idle]{--tone:var(--muted)}[data-state=error]{--tone:var(--red)}
+[data-state=stuck]{--tone:var(--warm)}[data-state=done]{--tone:var(--blue)}[data-state=idle]{--tone:var(--muted)}[data-state=error]{--tone:var(--red)}
 #connected[hidden],#alert[hidden]{display:none}
 #connected{display:inline-flex;align-items:center;gap:5px;margin-left:1px}
 #connected svg{width:15px;height:15px}
@@ -136,6 +143,9 @@ dialog p{font-size:13px;line-height:1.55;color:var(--muted);margin:14px 0}
 code{font:12px var(--mono);word-break:break-word;background:var(--subtle);padding:10px;border-radius:8px;display:block}
 .dialogActions{margin-top:20px;flex-wrap:wrap}
 #notice{color:var(--warm);margin:0 0 18px}
+#phoneBox p{margin:8px 0 0}#phoneQr svg{display:block;width:min(220px,70vw);height:auto;margin:14px auto 6px;border-radius:10px}
+#phoneLink{font:11px var(--mono);text-align:center;word-break:break-all}
+#phoneCode{text-align:center}#phoneCode b{font:600 22px var(--mono);letter-spacing:3px;color:var(--ink)}
 @media(max-width:920px){
  .focus,.usage{padding:22px}.grid{grid-template-columns:minmax(126px,1.4fr) minmax(100px,.85fr) 125px 84px 63px 28px;gap:10px;padding:0 18px}
  .upper{grid-template-columns:minmax(0,1.4fr) minmax(290px,1fr);gap:14px}
@@ -260,7 +270,13 @@ code{white-space:pre-wrap;line-height:1.8}
   <label class="setting line spread">Compact widget<input type="checkbox" id="compact"></label>
   <label class="setting line spread">Hide task descriptions<input type="checkbox" id="privacy"></label>
   <label class="setting line spread">Reduce motion<input type="checkbox" id="reduced"></label>
-  <label class="setting line spread">Notify me when an approval waits 30 seconds<input type="checkbox" id="notify"></label>
+  <label class="setting line spread" id="notifyRow">Notify me when an approval waits 30 seconds or an agent looks stuck<input type="checkbox" id="notify"></label>
+  <div class="setting" id="phoneBox" hidden>
+   <div class="line spread"><span>Phone view</span><button class="secondary" id="pairPhone" hidden>Pair a phone</button></div>
+   <p id="phoneText"></p>
+   <div id="phoneQr" hidden></div><p id="phoneCode" hidden></p><p id="phoneLink" hidden></p>
+   <button class="link" id="forgetPhones" hidden>Forget paired phones</button>
+  </div>
   <div class="line spread dialogActions"><button class="secondary" id="reset">Reset widget position</button><button id="sources" class="link">Data source</button></div>
   <p class="sub">Watchwick · © 2026 Nidhin · All rights reserved</p>
  </div>
@@ -281,7 +297,7 @@ code{white-space:pre-wrap;line-height:1.8}
 const $ = id => document.getElementById(id);
 const names = {claude:"Claude Code",codex:"Codex",gemini:"Gemini CLI"};
 const providers = Object.keys(names);
-const words = {idle:"Idle",thinking:"Thinking",tool:"Working",permission:"Needs approval",done:"Completed",error:"Failed"};
+const words = {idle:"Idle",thinking:"Thinking",tool:"Working",permission:"Needs approval",stuck:"Looks stuck",done:"Completed",error:"Failed"};
 const icons = {
  overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
  analytics:'M4 20v-7m5 7V4m6 16V9m5 11V6',
@@ -292,7 +308,7 @@ const icons = {
  settings:'M4 7h4m4 0h8M4 17h8m4 0h4M8 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
  pin:'M14 3l7 7-3 1-4 4-1 4-8-8 4-1 4-4z M9 15l-6 6',
  close:'M6 6l12 12M18 6 6 18',arrow:'M6 18 18 6M7 6h11v11',back:'M5 12h14M11 6l-6 6 6 6',
- done:'M4 12l5 5L20 6',permission:'M12 7v6m0 4v.1M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0',error:'M12 3 1 21h22z M12 10v4m0 3v.1',
+ done:'M4 12l5 5L20 6',stuck:'M12 7v6m0 4v.1M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0',permission:'M12 7v6m0 4v.1M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0',error:'M12 3 1 21h22z M12 10v4m0 3v.1',
  idle:'M4 12h16',spark:'M12 2 14 10 22 12 14 14 12 22 10 14 2 12 10 10Z',
  sprout:'M12 21v-9Q12 3 21 3q0 9-9 9m0 5Q3 17 3 8q9 0 9 9',
  lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3'
@@ -400,22 +416,30 @@ document.addEventListener("visibilitychange",refreshWave);
 systemMotion.addEventListener("change",refreshWave);
 
 function project(s){return data.names?.[s.sessionId]||s.project||"Session"}
-function statusWord(s){return s.state==="idle"&&s.label==="Interrupted"?"Interrupted":words[s.state]||"Idle"}
+// Where it runs, e.g. "Desktop", "VS Code" or "VS Code terminal" (worked out by core/state.js).
+function client(s){return typeof s.client==="string"&&s.client?s.client:s.entrypoint==="claude-desktop"?"Desktop":"CLI"}
+function agentLabel(s){return names[s.provider]+" · "+client(s)}
+// "stuck" is a display state: a working session that core/state.js flagged (s.stuck holds why).
+const shownState = s => s.stuck&&(s.state==="tool"||s.state==="thinking") ? "stuck" : s.state;
+const subs = s => s.subagentCount ? " · "+s.subagentCount+" subagent"+(s.subagentCount===1?"":"s") : "";
+function statusWord(s){return s.state==="idle"&&s.label==="Interrupted"?"Interrupted":words[shownState(s)]||"Idle"}
 function task(s){return prefs.privacy ? statusWord(s) : s.label || statusWord(s)}
 function renderFocus(){
  const s=focused=data.sessions.find(s=>s.sessionId===pinned)||data.sessions[0]||{state:"idle"};
- const st=Object.hasOwn(words,s.state)?s.state:"idle";
+ const st=Object.hasOwn(words,shownState(s))?shownState(s):"idle";
  const has=!!s.sessionId;
  if(!data.sessions.some(s=>s.sessionId===pinned))pinned=null;
  const changed=$("focus").dataset.state!==st;
  $("focus").dataset.state=$("island").dataset.state=st;
  $("unpin").hidden=!pinned;txt($("follow"),pinned?"Pinned session":"In focus");
- html($("focusStatus"),glyph(st)+statusWord(s));
+ html($("focusStatus"),glyph(st)+'<span></span>');
+ txt($("focusStatus").lastChild,statusWord(s)+(st==="stuck"?" · "+s.stuck:"")+subs(s));
  const title=has ? (!prefs.privacy && s.state==="tool" && s.label ? s.label : project(s)) :
    mode==="offline" ? "Connection lost":"Waiting for activity";
  txt($("focusTitle"), title);$("focusTitle").title=title;
  if(has){
-   html($("focusMeta"),logo(s.provider)+'<span>'+names[s.provider]+'</span><span class="sep">/</span><span class="cut"></span>');
+   html($("focusMeta"),logo(s.provider)+'<span></span><span class="sep">/</span><span class="cut"></span>');
+   txt($("focusMeta").children[1],agentLabel(s));
    txt($("focusMeta").lastChild,title===project(s) ? (s.name&&!prefs.privacy?s.name:"Session "+(data.sessions.indexOf(s)+1)) : project(s));
  }else html($("focusMeta"),mode==="offline"?"Trying to reconnect…":"Start a connected coding agent");
  txt($("tokens"),s.tokens?num(s.tokens):"—");txt($("turns"),s.turns||"—");
@@ -451,10 +475,10 @@ function renderRows(){
    let row=entries.get(id);
    if(!row){row=newRow(s);entries.set(id,row)}
    if(box.children[i]!==row)box.insertBefore(row,box.children[i]||null);
-   row.dataset.state=s.state;row.classList.toggle("pinned",selected);
+   row.dataset.state=shownState(s);row.classList.toggle("pinned",selected);
    txt(row.querySelector("b"),project(s));
-   const desc=(!prefs.privacy && (s.name||s.label)) ||
-     (s.entrypoint==="claude-desktop"||s.entrypoint==="Desktop"?"Desktop":s.entrypoint==="VS Code"?"VS Code":"CLI");
+   const desc=(shownState(s)==="stuck" ? s.stuck : (!prefs.privacy && (s.name||s.label)) || client(s))+subs(s);
+   const src=row.querySelector(".source");txt(src,agentLabel(s));src.title=agentLabel(s);
    const subtitle=row.querySelector(".sub");txt(subtitle,desc);subtitle.title=desc;
    txt(row.querySelector(".status"),statusWord(s));txt(row.querySelector(".tokens"),fmt(s.tokens));
    row.querySelector(".tokens").title=s.tokens?num(s.tokens)+" estimated tokens":"No token data";
@@ -483,11 +507,14 @@ setInterval(timers,1000);
 const notified = new Set();
 function notifyWaits(){
  if(!prefs.notify||mode!=="live"||window.Notification?.permission!=="granted")return;
- const due=data.sessions.filter(s=>s.state==="permission"&&waitStart(s)&&time()-waitStart(s)>=30&&!notified.has(s.sessionId+":"+waitStart(s)));
+ // An approval waiting 30 s, or a session that looks stuck: once per prompt / per stuck turn.
+ const key=s=>s.state==="permission" ? s.sessionId+":"+waitStart(s) : s.sessionId+":stuck:"+(s.startedAt||0);
+ const due=data.sessions.filter(s=>(s.state==="permission"&&waitStart(s)&&time()-waitStart(s)>=30 || shownState(s)==="stuck")&&!notified.has(key(s)));
  if(!due.length||(!document.hidden&&document.hasFocus()))return;
- for(const s of due)notified.add(s.sessionId+":"+waitStart(s));
- const title=due.length===1?names[due[0].provider]+" needs approval":due.length+" agents need approval";
- const body=due.map(s=>project(s)+" · waiting "+duration(s)).join("\n");
+ for(const s of due)notified.add(key(s));
+ const stuck=due.every(s=>shownState(s)==="stuck");
+ const title=due.length===1?names[due[0].provider]+(stuck?" looks stuck":" needs approval"):due.length+" agents need you";
+ const body=due.map(s=>project(s)+" · "+(shownState(s)==="stuck"?s.stuck:"waiting "+duration(s))).join("\n");
  try{
   const n=new Notification(title,{body,tag:"watchwick-approval"});
   n.onclick=()=>{window.focus();pin(due[0].sessionId);n.close()};
@@ -572,8 +599,9 @@ function setView(next){
 function setMode(next){
  mode=next;$("mode").dataset.mode=next;
  txt($("mode"),{demo:"Demo mode",live:"Live",offline:"Offline",connecting:"Connecting"}[next]);
- html($("footnote"),svg("lock")+(mode==="demo"?"Simulated sessions and usage":"Local activity · Stored on this device"));
+ html($("footnote"),svg("lock")+(mode==="demo"?"Simulated sessions and usage":onPhone()?"Read-only view of your computer":"Local activity · Stored on this device"));
  $("notice").hidden=mode!=="offline";
+ $("setup").hidden=onPhone();   // agents are connected on the computer, not from a phone
  txt($("notice"),"Connection lost. Retrying the local server…");
 }
 function sampleWeek(){
@@ -594,9 +622,9 @@ function demo(){
   const stage=cycle*5+[6,12,16,22].filter(x=>x<=step).length;
   if(stage===previous)return;
   previous=stage;
-  const a={sessionId:"demo-a",provider:"claude",project:"storefront",name:"Check the checkout flow",state:"tool",label:"Running Playwright tests",tokens:10840,turns:6,startedAt:start+cycle*28-92};
-  const b={sessionId:"demo-b",provider:"codex",project:"design-system",name:"Update the theme switcher",state:"thinking",label:"Thinking",tokens:8650,turns:4,startedAt:start+cycle*28-36};
-  const c={sessionId:"demo-c",provider:"gemini",project:"docs",name:"Review API examples",state:"done",label:"Completed",tokens:3120,turns:2,turnMs:46000};
+  const a={sessionId:"demo-a",provider:"claude",client:"VS Code",project:"storefront",name:"Check the checkout flow",state:"tool",label:"Running Playwright tests",tokens:10840,turns:6,startedAt:start+cycle*28-92};
+  const b={sessionId:"demo-b",provider:"codex",client:"Desktop",project:"design-system",name:"Update the theme switcher",state:"thinking",label:"Thinking",tokens:8650,turns:4,startedAt:start+cycle*28-36};
+  const c={sessionId:"demo-c",provider:"gemini",client:"Terminal",project:"docs",name:"Review API examples",state:"done",label:"Completed",tokens:3120,turns:2,turnMs:46000};
   if(step>=6&&step<12)Object.assign(b,{state:"permission",label:"Needs approval",waitSince:start+cycle*28+6});
   if(step>=12)Object.assign(b,{state:"tool",label:"Editing theme.ts"});
   if(step>=16)Object.assign(a,{state:"done",label:"Completed",startedAt:0,turnMs:108000});
@@ -606,15 +634,22 @@ function demo(){
  }
  tick();demoTimer=setInterval(tick,1000);
 }
-const localServer=location.protocol==="http:" && ["localhost","127.0.0.1"].includes(location.hostname);
+// Served by Watchwick (this computer, or a paired phone on the home network): go live.
+const localServer=location.protocol==="http:";
+const onPhone=()=>data.viewer==="phone";
 function start(isDemo){
  clearInterval(demoTimer);feed?.close();pinned=null;day=6;weekly=false;$("filter").value="all";
  data={sessions:[],history:[]};
  if(isDemo||!localServer){demo();return}
  setMode("connecting");render();
  feed=new EventSource("/events");
- feed.onmessage=e=>{setMode("live");ingest(JSON.parse(e.data))};
- feed.onerror=()=>{setMode("offline");ingest({sessions:[],history:data.history})};
+ feed.onmessage=e=>{const snap=JSON.parse(e.data);data.viewer=snap.viewer;setMode("live");ingest(snap)};
+ feed.onerror=()=>{
+  const phone=onPhone();
+  setMode("offline");ingest({sessions:[],history:data.history,viewer:data.viewer});
+  // A phone that was signed out gets told how to pair again instead of retrying forever.
+  if(phone)fetch("/state").then(r=>{if(r.status===403){feed.close();txt($("notice"),"This phone was signed out. Pair it again on the computer: Settings, Pair a phone.")}}).catch(()=>{});
+ };
 }
 
 function chooseProvider(){
@@ -629,6 +664,7 @@ function dialog(which){
   $("switchMode").hidden=mode==="demo"&&!localServer;chooseProvider();
  }
  if(which==="inspect")renderInspect();
+ if(which==="prefs")phoneStatus();
  if(!$("modal").open)$("modal").showModal();
 }
 $("copy").onclick=async()=>{
@@ -654,6 +690,35 @@ for(const k of ["close","settings"])html($(k),svg(k));
 $("settings").onclick=()=>dialog("prefs");
 $("theme").onclick=()=>{prefs.theme=prefs.theme==="dark"?"light":"dark";preferences()};
 for(const k of ["compact","privacy","reduced","animation"])$(k).onchange=()=>{prefs[k]=k==="animation"?$(k).value:$(k).checked;preferences()};
+// Phone view: pairing is managed here on the computer; a phone sees none of it.
+async function phoneStatus(){
+ const box=$("phoneBox"),local=mode!=="demo"&&localServer&&!onPhone()&&["localhost","127.0.0.1"].includes(location.hostname);
+ $("notifyRow").hidden=onPhone()||!window.isSecureContext;
+ box.hidden=!local;if(!local)return;
+ let st={enabled:false};
+ try{st=await (await fetch("/phone")).json()}catch{}
+ $("pairPhone").hidden=!st.enabled;$("forgetPhones").hidden=!st.enabled||!st.devices;
+ txt($("phoneText"),st.enabled
+  ? (st.devices?st.devices+" paired "+(st.devices===1?"phone":"phones")+". ":"")+"Phones on the same Wi-Fi open "+st.url+" (read-only, no prompts or task details)."
+  : "To watch from your phone on the same Wi-Fi, restart the dashboard with: npm run phone");
+}
+async function phoneCall(path){
+ const r=await fetch(path,{method:"POST",headers:{"X-Watchwick":"1"}});
+ if(!r.ok)throw Error(r.status);return r.json();
+}
+$("pairPhone").onclick=async()=>{
+ try{
+  const p=await phoneCall("/phone/pair");
+  html($("phoneQr"),p.svg);$("phoneQr").hidden=false;
+  html($("phoneCode"),'Scan with the phone camera, or open the page on the phone and type <b></b>');
+  txt($("phoneCode").querySelector("b"),p.code.slice(0,3)+" "+p.code.slice(3));$("phoneCode").hidden=false;
+  txt($("phoneLink"),p.url+" · works once, for 10 minutes");$("phoneLink").hidden=false;
+  txt($("pairPhone"),"New code");
+ }catch{txt($("phoneText"),"Couldn't make a pairing code. Is the dashboard running with npm run phone?")}
+};
+$("forgetPhones").onclick=async()=>{
+ try{await phoneCall("/phone/forget");$("phoneQr").hidden=$("phoneLink").hidden=$("phoneCode").hidden=true;phoneStatus()}catch{}
+};
 $("notify").onchange=async()=>{
  let ok=$("notify").checked;
  if(ok){
@@ -689,6 +754,9 @@ $("reset").onclick=()=>{point=null;save("position",null);place();$("modal").clos
 window.addEventListener("resize",place);
 new ResizeObserver(place).observe(island);
 showSound();setView("overview");preferences();start(new URLSearchParams(location.search).has("demo"));
+// The Windows app's tray menu opens /#pair: straight to a new pairing code.
+if(location.hash==="#pair"){history.replaceState(null,"",location.pathname+location.search);dialog("prefs");
+ setTimeout(async()=>{await phoneStatus();if(!$("pairPhone").hidden)$("pairPhone").click()},300)}
 </script>
 </body>
 </html>

@@ -40,11 +40,33 @@ Hook references are available for [Claude Code](https://code.claude.com/docs/en/
 
 - **Overview** follows the highest-priority visible session. Pin a session to keep it in focus. The filter limits the list while the widget continues following the focused session.
 - **Usage** shows daily and seven-day estimates by agent. Select a column to inspect a day. A dash means there is no reported usage. Below the chart, an amber line shows how long agents waited for your approval that day or week, how many approvals there were and the longest wait.
+- **Agent** names the agent and where it runs: `Desktop` (the Claude, ChatGPT or Codex app), `VS Code`, `Cursor`, `Windsurf` or `JetBrains` for an editor extension, `VS Code terminal` and similar for a terminal inside an editor, `Terminal` for Windows Terminal, and `CLI` otherwise. On Windows the label comes from the processes that started the agent. Elsewhere it comes from what the agent reports, which covers the Claude desktop app and Claude's VS Code extension. The widget's hover card shows the same label.
 - **Approvals** show how long they have been waiting. The focus card's clock reads **Waiting on you** while an approval is open.
+- **Looks stuck** appears in amber, ranked just below an approval, when a working session shows one of these signs: the same tool failed three times in a row, one tool call has run for 10 minutes with no other activity, or the agent has been thinking for 5 minutes with no activity at all. The reason is shown with it. These are signs, not proof. A long build can trip the 10-minute rule. Quiet-time checks pause while subagents run. After 15 minutes without activity a session counts as ended and goes idle.
+- **Subagents** that Claude runs (the Agent or Task tool) are counted, for example "Working · 3 subagents". This needs the `SubagentStart` and `SubagentStop` hooks. Run `node setup.js install claude` again after updating to add them.
 - **Floating widget** can be dragged, clicked for details or reduced to an icon. The browser widget stays inside its tab. For an always-on-top Windows overlay use the native widget below.
 - **Settings** changes the indicator, compact mode, motion and task visibility. The speaker enables a two-note chime for observed completions in this tab. Sound starts off. The theme and widget preferences are saved in the browser.
-- **Notifications** are off by default. Turn on **Notify me when an approval waits 30 seconds** in Settings and allow notifications for the page. A notification appears only while the tab is in the background, once per approval. Click it to return to the tab with that session pinned.
+- **Notifications** are off by default. Turn on **Notify me when an approval waits 30 seconds or an agent looks stuck** in Settings and allow notifications for the page. A notification appears only while the tab is in the background, once per approval or stuck turn. Click it to return to the tab with that session pinned.
 - **Demo mode** can be selected from the connection badge. An interrupted live stream shows an offline message while reconnecting. It never silently starts sample activity.
+
+## Watch from your phone
+
+Watchwick can share the dashboard with your phone on the same Wi-Fi. This is off unless you ask for it.
+
+1. Run `npm run phone` (the same as `node server/serve.js --phone`).
+2. The terminal shows a QR code and a 6-digit code. Scan the QR code with your phone's camera, or open the address on the phone and type the 6 digits. Each code works once, for 10 minutes. For another, open the dashboard on the computer and choose **Settings → Pair a phone** (or **Pair a phone…** in the Windows app's tray menu).
+3. Add it to the home screen for an app icon that opens full screen: on iPhone, Safari's **Share → Add to Home Screen**; on Android, Chrome's menu **→ Add to home screen**.
+
+On iPhone, the home-screen app keeps its own cookies, separate from Safari, so it may ask to be paired again the first time you open it. Type a fresh 6-digit code there. Ten wrong codes in 10 minutes cancel every open code. In the Windows app, turn on **Phone view on home Wi-Fi** in the tray menu instead of running `npm run phone`.
+
+The first time, Windows may ask whether Node.js can use the network. Allow it on **private** networks only.
+
+- **Read-only, and less than the computer sees.** A phone gets each session's state, project folder name, timing, token counts and the stuck reason. It never gets the first prompt or the task label, which can name files and commands. Pairing controls and notifications don't appear on the phone.
+- **Paired phones only.** Pairing gives the phone a key in a cookie. Only a hash of the key is stored, in `phone.json`. Requests without a valid key, or sent to any other address for this computer, are refused. To sign every phone out, choose **Forget paired phones** in Settings or run `node server/serve.js --forget-phones`. A phone stays paired for 180 days after its last visit.
+- **Which address.** Watchwick picks a home-network address (192.168.x.x, then 10.x.x.x, then 172.16–31.x.x) and skips virtual adapters such as WSL. If it picks the wrong one, pass `--host <address>`; the terminal lists the others. A Tailscale address (100.64–127.x.x) is used if there is no other, which lets the phone connect from outside the home through your tailnet.
+- **Home networks only.** The connection is plain HTTP. Anyone on the same network who can watch traffic could see what the phone sees and copy its key. Don't use it on public or shared Wi-Fi.
+
+For a push when an agent needs you, set up [phone alerts](#phone-alerts).
 
 ## Other displays
 
@@ -56,10 +78,47 @@ Hook references are available for [Claude Code](https://code.claude.com/docs/en/
 | Local JSON snapshot | `node term/glance.js --json` |
 | macOS menu bar | `pip3 install rumps`, then run `python3 menubar/menubar.py` |
 | Busylight or smart bulb ([details](#busylight-and-smart-bulbs)) | `node light/watch.js` |
+| Phone view ([details](#watch-from-your-phone)) | `npm run phone` |
+| Phone alerts ([details](#phone-alerts)) | `npm run alerts` once, then the widget or `npm run light` |
+
+## Windows app
+
+Watchwick installs as an ordinary Windows app: a Start menu entry, a tray icon, and an uninstaller in Settings → Apps. Python is not needed. Node.js is, because the agent hooks, the dashboard and the phone features run on it (it is usually already there when Claude Code, Codex or Gemini CLI is).
+
+**Install.** Run `Watchwick-Setup-<version>.exe`. It installs for you only, into `%LOCALAPPDATA%\Programs\Watchwick`, with no administrator prompt. It offers to connect each agent it finds, to start Watchwick when you sign in, and to add a desktop icon. Connecting an agent replaces Watchwick hooks from any other copy, such as a cloned repository, so each event is recorded once. Windows SmartScreen may warn about an unknown publisher the first time, because the app is not code-signed. Choose **More info → Run anyway**.
+
+**Tray icon.** Left-click it to show or hide the widget. Right-click it for the menu:
+
+| Item | What it does |
+| --- | --- |
+| Open dashboard | Starts the dashboard if needed and opens it in your browser |
+| Pair a phone… | Opens the dashboard straight to a new pairing code (when the phone view is on) |
+| Show widget | The same as Ctrl+Alt+P |
+| Jump to who needs you | The same as Ctrl+Alt+J |
+| Phone view on home Wi-Fi | Serves the dashboard to paired phones. See [Watch from your phone](#watch-from-your-phone). Remembered between runs |
+| Phone alerts and light | Pauses or resumes the light and [phone alerts](#phone-alerts). Shown when `light.json` exists |
+| Start with Windows | Starts Watchwick when you sign in |
+| Quit Watchwick | Closes the widget, the dashboard it started and the light watcher |
+
+Opening Watchwick again while it runs brings the widget back instead of starting a second copy. Notifications use the same tray icon.
+
+**Uninstall** from Settings → Apps. It removes the hooks it added and the sign-in entry. Your activity data in `~/.claude/pulse` stays.
+
+**Build it yourself.** From the project folder:
+
+```powershell
+python -m venv build\venv
+build\venv\Scripts\pip install pyinstaller
+build\venv\Scripts\python windows\build.py
+```
+
+This makes the app folder `dist\Watchwick` (`Watchwick.exe`, `watchwick-chain.exe`, which the hooks use to find an agent's window without Python, and the JavaScript side). With [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed it also makes `dist\Watchwick-Setup-<version>.exe`. The recipe is in `windows\watchwick.spec` and `windows\installer.iss`. Set `PULSE_DEBUG=1` to have the app write problems it would otherwise hide to `~/.claude/pulse/debug.log`.
+
+Running from source (`pythonw windows\pill.pyw`) gives the same widget and tray icon.
 
 ## Windows widget
 
-An always-on-top panel that follows the busiest session. It uses only the Python standard library (Tk and ctypes). Only one copy runs at a time, so launching it again is harmless.
+An always-on-top panel that follows the busiest session. It uses only the Python standard library (Tk and ctypes). Only one copy runs at a time, so launching it again brings the running one back.
 
 **Placement.** Drag the widget to move it. It has three positions.
 
@@ -83,7 +142,7 @@ Hover a slot for a card showing that agent's projects, states, timings and curre
 
 **Approval waits.** An open approval shows how long it has waited, in the notch, side dock, hover card and list. With no icon under the cursor, the footer shows the time agents waited on you today and how many approvals there were.
 
-**Notifications.** Turn on the bell in the footer to get a Windows notification when an approval has waited 30 seconds and that agent's window is not in front. Several approvals due together share one notification. Click it to jump to the agent's window. Do not disturb and the hotkey hide pause notifications. The completion sound setting also controls the notification sound. A temporary tray icon carries the notification and is removed when it closes.
+**Notifications.** Turn on the bell in the footer to get a Windows notification when an approval has waited 30 seconds, or a session looks stuck, and that agent's window is not in front. Several approvals due together share one notification. Click it to jump to the agent's window. Do not disturb and the hotkey hide pause notifications. The completion sound setting also controls the notification sound. A temporary tray icon carries the notification and is removed when it closes.
 
 **Top notch.** Besides the focused session, small mascots on the right show other agents that are working, waiting or failed.
 
@@ -114,7 +173,7 @@ All three blink and wear a Santa hat in festive mode.
 
 The icons use the Windows icon font (Segoe Fluent Icons or Segoe MDL2 Assets). Without it the footer falls back to text buttons.
 
-Scroll the expanded list when many sessions are active. **Ctrl+Alt+P** shows or hides the widget from anywhere and also turns DND off. The widget hides while a fullscreen app is in front on its own screen. Maximized windows do not count as fullscreen.
+Scroll the expanded list when many sessions are active. **Ctrl+Alt+J** jumps straight to the agent that needs you: the approval that has waited longest, else a session that looks stuck, else a recent failure, else the busiest session. **Ctrl+Alt+P** shows or hides the widget from anywhere and also turns DND off. The widget hides while a fullscreen app is in front on its own screen. Maximized windows do not count as fullscreen.
 
 **Multiple monitors.** Docking, snapping and auto-hide use the screen the widget is on. Drag it to another screen to move it there. It remembers which screen's right edge it is docked to. On mixed display scaling, for example 100% and 150%, it keeps the size it started with.
 
@@ -129,6 +188,7 @@ A light on your desk can show what the agents are doing, so you can tell when on
 | Light state | When | Default |
 | --- | --- | --- |
 | `approval` | Any agent is waiting for approval | Amber, blinking where supported |
+| `stuck` | A working session looks stuck | Orange |
 | `failed` | A turn failed in the last 60 seconds | Red |
 | `working` | Any agent is thinking or running a tool | Blue |
 | `done` | A turn finished in the last 30 seconds | Green |
@@ -178,6 +238,40 @@ A USB busylight with the `busylight-for-humans` package (`pip install busylight-
 
 **Privacy.** A target receives a fixed state word, a colour, counts and the agent's name. It never receives a prompt, task description, command or path. The project name is sent only with `includeProject`. `light.json` can hold access tokens, so `init` creates it readable only by you. A failing target is retried with growing gaps, up to a minute apart, and the others keep working.
 
+## Phone alerts
+
+A push to your phone when an agent needs you: an approval that has waited a minute, or a session that looks stuck. It sends nothing for ordinary progress, so it stays quiet while you're at the desk answering prompts. Each approval prompt and each stuck spell is announced once. Several at the same moment share one push.
+
+**Quick setup with ntfy** (free, no account):
+
+1. Run `npm run alerts`. It adds an `alerts` section to `~/.claude/pulse/light.json`, with a random topic name, and keeps any light settings already there.
+2. Install the ntfy app on your phone and subscribe to the topic it prints. You can also scan the QR code to open the topic.
+3. Run `node light/watch.js test-alert` to check.
+
+Alerts are sent by the light watcher. The Windows widget starts it when `light.json` exists, so restart the widget after setup. Without the widget, run `npm run light`.
+
+```json
+"alerts": {
+  "after": 60,
+  "stuck": true,
+  "includeProject": false,
+  "to": [
+    { "type": "ntfy", "topic": "watchwick-3f9c2a7d1b8e4f60", "click": "http://192.168.1.20:7878/" },
+    { "type": "pushover", "token": "your-app-token", "user": "your-user-key" },
+    { "type": "webhook", "url": "http://homeassistant.local:8123/api/webhook/watchwick-alert" },
+    { "type": "command", "command": ["notify-send", "{title}", "{message}"] }
+  ]
+}
+```
+
+- `after`: seconds an approval waits before a push. The default is 60. The widget's own Windows notification comes at 30 seconds.
+- `stuck`: set it to `false` for approvals only.
+- `ntfy`: `server` is `https://ntfy.sh` unless you set another (a self-hosted ntfy, for example), and `token` adds an access token. `click` opens a page when you tap the push. Point it at the [phone view](#watch-from-your-phone) to land on the dashboard.
+- `webhook` sends JSON with `title`, `message`, `priority`, `kind` (`approval` or `stuck`), `count`, `agent` and `project`. A `body` template can use those as `{title}` and so on, as for lights. With Home Assistant, an automation on that webhook can call your phone's notify service.
+- `command` runs a program with an argument list, never through a shell.
+
+**Privacy.** A push names the agent, says "needs approval" or "looks stuck", how long it has waited or why it looks stuck (a tool name and a count). The project folder's name is included only with `includeProject`. A push never carries a prompt, task label or path. On ntfy.sh anyone who knows the topic can read your alerts, so keep it hard to guess, as the setup does. If an alert can't be delivered, it is retried with growing gaps, up to 5 minutes apart.
+
 ## Local Codex fallback
 
 Start the Windows widget as usual. `windows/pill.pyw` owns one background thread in `windows/codex_monitor.py`. Closing the widget stops that thread and removes the local records it owns. The original `Watchwick-Codex.py` and `.pyw` helpers are no longer needed. Keep only the normal Watchwick shortcut at sign-in. The widget claims the old bridge mutex, so the temporary companion card exits automatically.
@@ -204,10 +298,11 @@ The default data folder is `~/.claude/pulse`. Set `PULSE_DIR` consistently for t
 
 - `sessions.d` holds current status, the working directory, transcript path, a shortened first prompt, tool label, timing and counters. On Windows it also holds the agent's parent process IDs and program names, used only to find its window. SessionEnd removes the active record. Abrupt exits can leave stale records. Working sessions become idle after 15 minutes of inactivity and approvals after two hours.
 - `usage.d` stores hashed per-session counters and transcript read positions, plus approval waits per day as numbers only: total time, count and longest wait. The chart shows the most recent seven local calendar days. Old files for closed sessions can remain on disk. Remove this directory with agents closed to reset usage history.
-- `light.json` holds your busylight targets and any access tokens they need. `light.lock` marks the running watcher.
+- `light.json` holds your busylight targets, phone alert destinations and any access tokens they need. `light.lock` marks the running watcher.
+- `phone.json` lists paired phones: a random id, a hash of each phone's key and when it was added and last seen. Delete it to sign every phone out.
 - `pill.json` contains Windows widget preferences: position (`cx`, `top`), side dock (`dock`, `cy`, `mx`), theme and footer toggles. Delete it to reset the widget. Browser preferences use local storage.
 
-The web server listens on 127.0.0.1. Its session feed omits full directories and transcript paths. Local programs can still read the feed. Hiding task descriptions only changes the display. Use demo mode when sharing publicly.
+The web server listens on 127.0.0.1, and also on your home-network address only when started with `--phone`. Its session feed omits full directories and transcript paths. Local programs can still read the feed. Hiding task descriptions only changes the display. Use demo mode when sharing publicly.
 
 ## How counts work
 
@@ -221,6 +316,6 @@ These checks use temporary profiles and need no connected account.
 
 | Command | Coverage |
 | --- | --- |
-| `npm test` | Hook events, installer, usage, handoff, terminal, dashboard API, stream, chimes and the busylight watcher |
+| `npm test` | Hook events, installer, usage, handoff, terminal, dashboard API, stream, chimes, the busylight watcher, phone pairing and what a phone may see, phone alerts, and the QR encoder against reference grids |
 | `python -B -m unittest discover -s test -v` | Rollout parsing, multiple clients, privacy, delayed events, recovery and shutdown |
 | `python -B test/windows_smoke.py -v` | Windows desktop only. Runs a real Tk pill with fixture events, compares the dashboard and terminal, and counts intercepted sound and notification calls |

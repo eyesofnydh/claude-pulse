@@ -6,7 +6,8 @@ const shared = {SessionStart:"start", SessionEnd:"end"};
 const common = {...shared,UserPromptSubmit:"prompt",PreToolUse:"pre",PostToolUse:"post",
   PermissionRequest:"permreq",Stop:"stop",Interrupt:"interrupt"};
 const events = {
-  claude:{...common, Notification:"notify",PostToolUseFailure:"post",StopFailure:"interrupt"},
+  claude:{...common, Notification:"notify",PostToolUseFailure:"post",StopFailure:"interrupt",
+    SubagentStart:"substart",SubagentStop:"substop"},
   codex:common,
   gemini:{...shared,BeforeAgent:"prompt",BeforeTool:"pre",AfterTool:"post",Notification:"notify",AfterAgent:"stop"}
 };
@@ -18,6 +19,18 @@ function hooks(provider, dir=root) {
       (provider === "claude" ? "" : " " + provider);
     return [key,[{hooks:[{type:"command", command}]}]];
   }));
+}
+
+// A Watchwick hook command from another copy (the installed app, a moved or older folder):
+// same script and event, a folder that holds Watchwick or no longer exists. Installing
+// replaces these, so one event never runs two copies.
+function otherCopy(command, wanted) {
+  const strip = c => String(c).replace(/^node "(.*)\/hooks\/(update|lifecycle)\.js" /,"");
+  const m = /^node "(.*)\/hooks\/(?:update|lifecycle)\.js" /.exec(String(command || ""));
+  if (!m || strip(command) !== strip(wanted)) return false;
+  const dir = m[1];
+  if (!fs.existsSync(dir)) return true;
+  return fs.existsSync(path.join(dir,"setup.js")) && fs.existsSync(path.join(dir,"core","state.js"));
 }
 
 function configure(mode, provider, home=os.homedir()) {
@@ -38,7 +51,7 @@ function configure(mode, provider, home=os.homedir()) {
     const command = groups[0].hooks[0].command;
     const keep = old.flatMap(g => {
       if (!Array.isArray(g?.hooks)) return [g];
-      const filtered = g.hooks.filter(h => h?.command !== command);
+      const filtered = g.hooks.filter(h => h?.command !== command && !(mode === "install" && otherCopy(h?.command,command)));
       if (filtered.length === g.hooks.length) return [g];
       return filtered.length ? [{...g,hooks:filtered}] : [];
     });
@@ -66,4 +79,4 @@ if (require.main === module) {
     } catch (err) { console.error("Could not update hooks.",err.message); process.exitCode = 1; }
   }
 }
-module.exports = {hooks,configure};
+module.exports = {hooks,configure,otherCopy};

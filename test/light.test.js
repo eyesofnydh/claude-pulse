@@ -21,6 +21,9 @@ test("an approval beats a failure, which beats work; finishes fade", () => {
   assert.equal(name(snap(s("tool"), s("error"))), "failed");
   assert.equal(name(snap(s("tool"), s("error", { ts: t - 61 }))), "working"); // red for 60 s
   assert.equal(name(snap(s("error"), s("permission"), s("tool"))), "approval");
+  assert.equal(name(snap(s("error"), s("tool", { stuck: "No activity for 6m" }))), "stuck");
+  assert.equal(name(snap(s("permission"), s("tool", { stuck: "x" }))), "approval");
+  assert.equal(name(snap(s("done", { stuck: "stale flag" }))), "done");      // only a working session is stuck
   assert.equal(light.pick(snap(s("done", { ts: t - 50 })), t, { states: { done: { hold: 120 } } }).name, "done");
 });
 

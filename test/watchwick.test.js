@@ -122,6 +122,90 @@ test("the process chain is read on start, once for older sessions, never in betw
  assert.equal(JSON.parse(fs.readFileSync(file,"utf8")).chain.length,2);
  handle("end","claude",ev);
 });
+test("sessions are labelled with the app they run in",()=>{
+ const c=(names,entrypoint)=>core.clientOf({entrypoint,chain:names.map((n,i)=>[100+i,n])});
+ assert.equal(c(["pwsh.exe","codex.exe","ChatGPT.exe","ChatGPT.exe"]),"Desktop");          // Codex in the ChatGPT app
+ assert.equal(c(["bash.exe","codex.exe","Codex.exe"]),"Desktop");                          // the Codex app
+ assert.equal(c(["powershell.exe","codex.exe","Code.exe","Code.exe","explorer.exe"]),"VS Code"); // the VS Code extension
+ assert.equal(c(["bash.exe","bash.exe","claude.exe","powershell.exe","Code.exe"]),"VS Code terminal");
+ assert.equal(c(["bash.exe","claude.exe","pwsh.exe","OpenConsole.exe","WindowsTerminal.exe"]),"Terminal");
+ assert.equal(c(["cmd.exe","node.exe","powershell.exe","explorer.exe"]),"CLI");           // a plain console
+ assert.equal(c(["bash.exe","claude.exe","cmd.exe","pycharm64.exe"]),"JetBrains terminal");
+ assert.equal(c([],"claude-desktop"),"Desktop");assert.equal(c([],"claude-vscode"),"VS Code");
+ assert.equal(c([]),"CLI");assert.equal(core.clientOf({chain:"junk"}),"CLI");
+ // On disk: the label is worked out on read, so sessions recorded before it existed get one too.
+ fs.mkdirSync(core.SESSIONS_DIR,{recursive:true});
+ const f=path.join(core.SESSIONS_DIR,"codex--labelcase");
+ fs.writeFileSync(f,JSON.stringify({sessionId:"codex--labelcase",provider:"codex",state:"tool",ts:core.now(),started:true,
+  chain:[[1,"pwsh.exe"],[2,"codex.exe"],[3,"ChatGPT.exe"]]}));
+ assert.equal(core.snapshot().sessions.find(s=>s.sessionId==="codex--labelcase").client,"Desktop");
+ // Merged with a Codex fallback record: the chain's app wins over a generic "CLI" from the rollout.
+ const merged=core.mergeSessions([{sessionId:"x",ts:5,state:"tool",client:"Desktop"},
+  {sessionId:"x",ts:6,state:"tool",observer:"watchwick-local-v2",against:"nope",entrypoint:"CLI",client:"CLI"}]);
+ assert.equal(merged[0].client,"Desktop");
+ fs.rmSync(f);
+});
+test("installing replaces hooks from another Watchwick copy, nobody else's",()=>{
+ const {otherCopy}=require("../setup");
+ const here=path.join(__dirname,"..").replaceAll("\\","/");
+ const mine='node "'+here+'/hooks/update.js" prompt';
+ assert.equal(otherCopy('node "C:/gone/old-watchwick/hooks/update.js" prompt',mine),true);       // moved or deleted
+ assert.equal(otherCopy('node "'+here+'/hooks/update.js" prompt','node "C:/App/hooks/update.js" prompt'),true); // a real copy
+ assert.equal(otherCopy('node "C:/gone/old/hooks/update.js" stop',mine),false);                   // another event
+ assert.equal(otherCopy('node "C:/gone/old/hooks/update.js" prompt codex',mine),false);           // another agent
+ assert.equal(otherCopy('node "'+home.replaceAll("\\","/")+'/hooks/update.js" prompt',mine),false); // a folder that isn't Watchwick
+ assert.equal(otherCopy("python other.py",mine),false);
+});
+test("subagents are counted from their start and stop events",()=>{
+ const ev={session_id:"subcase",cwd:path.join(home,"storefront")};
+ const sess=()=>core.snapshot().sessions.find(s=>s.sessionId==="subcase");
+ handle("prompt","claude",ev);
+ handle("pre","claude",{...ev,tool_name:"Agent",tool_input:{description:"Explore"}});
+ assert.equal(sess().label,"Delegating");
+ handle("substart","claude",{...ev,agent_id:"a1",agent_type:"Explore"});
+ handle("substart","claude",{...ev,agent_id:"a2",agent_type:"Plan"});
+ handle("substart","claude",{...ev,agent_id:"a2"});                       // a repeat is not a third
+ handle("substart","claude",ev);                                          // no id: counted anonymously
+ assert.equal(sess().subagentCount,3);
+ assert.equal(sess().state,"tool");assert.equal(sess().label,"Delegating"); // the main agent's state is kept
+ handle("substop","claude",{...ev,agent_id:"a1"});handle("substop","claude",ev);
+ assert.equal(sess().subagentCount,1);
+ handle("permreq","claude",ev);handle("substop","claude",{...ev,agent_id:"a2"});
+ assert.equal(sess().state,"permission");                                 // a subagent finishing doesn't answer it
+ assert.equal(sess().subagentCount,0);
+ handle("substart","claude",{...ev,agent_id:"a3"});handle("interrupt","claude",ev);
+ assert.equal(sess().subagentCount,0);                                    // Esc cancels them
+ assert.equal(core.subagentCount({subagents:[["old",1],["new",9000]]},9100),1); // a lost stop expires after 2 h
+ handle("end","claude",ev);
+});
+test("a session looks stuck after repeated failures or a long silence",()=>{
+ const ev={session_id:"stuckcase",cwd:path.join(home,"storefront")};
+ const file=path.join(core.SESSIONS_DIR,"stuckcase");
+ const sess=()=>core.snapshot().sessions.find(s=>s.sessionId==="stuckcase");
+ const fail=tool=>{handle("pre","claude",{...ev,tool_name:tool});handle("post","claude",{...ev,tool_name:tool,hook_event_name:"PostToolUseFailure",error:"Exit code 1"})};
+ handle("prompt","claude",ev);
+ fail("Bash");fail("Bash");
+ assert.equal(sess().stuck,"");
+ fail("Bash");
+ assert.equal(sess().stuck,"Bash failed 3× in a row");
+ handle("prompt","claude",ev);handle("start","claude",ev);handle("prompt","claude",ev);
+ fail("Bash");fail("Edit");fail("Bash");                                  // different tools: not the same loop
+ assert.equal(sess().stuck,"");
+ handle("post","claude",{...ev,tool_name:"Bash"});                         // a success resets the streak
+ assert.equal(JSON.parse(fs.readFileSync(file,"utf8")).failStreak,0);
+ const t=core.now();
+ assert.equal(core.stuckReason({state:"thinking",ts:t-301},t),"No activity for 5m");
+ assert.equal(core.stuckReason({state:"thinking",ts:t-299},t),"");
+ assert.equal(core.stuckReason({state:"tool",ts:t-400},t),"");             // a tool may run a while
+ assert.equal(core.stuckReason({state:"tool",ts:t-660},t),"One tool call running for 11m");
+ assert.equal(core.stuckReason({state:"thinking",ts:t-400,subagents:[["a",t-10]]},t),""); // subagents are working
+ assert.equal(core.stuckReason({state:"done",ts:t-9999,failStreak:5},t),"");
+ // Ranking: an approval, then a stuck session, then plain work.
+ const ranked=core.order([{sessionId:"w",state:"tool",ts:t},{sessionId:"s",state:"thinking",ts:t-400},
+  {sessionId:"p",state:"permission",ts:t-1}],t).map(s=>s.sessionId);
+ assert.deepEqual(ranked,["p","s","w"]);
+ handle("end","claude",ev);
+});
 test("stale tasks stop timing, while approval prompts wait longer",()=>{
  const s={state:"tool",startedAt:1,ts:1};
  assert.equal(core.effective(s,902).startedAt,0);

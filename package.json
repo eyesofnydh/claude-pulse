@@ -14,8 +14,10 @@
     "serve": "node server/serve.js",
     "status": "node term/glance.js",
     "watch": "node term/glance.js --watch",
-    "test": "node test/watchwick.test.js && node test/codex.test.js && node test/light.test.js",
+    "test": "node test/watchwick.test.js && node test/codex.test.js && node test/light.test.js && node test/phone.test.js",
     "light": "node light/watch.js",
-    "start": "node server/serve.js"
+    "start": "node server/serve.js",
+    "phone": "node server/serve.js --phone",
+    "alerts": "node light/watch.js alerts"
   }
 }

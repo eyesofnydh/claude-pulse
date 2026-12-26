@@ -3,7 +3,7 @@
 // Watchwick — busylight / smart bulb
 // -----------------------------------------------------------------------------
 // Turns the overall state of every agent into one light: amber (blinking) while an
-// approval waits, red after a failure, blue while working, green for a moment after
+// approval waits, orange while an agent looks stuck, red after a failure, blue while working, green for a moment after
 // a finish, off when idle. The light is driven by "targets" in ~/.claude/pulse/
 // light.json: a webhook (Home Assistant, IFTTT, Node-RED...), a WLED strip, or a
 // local command for a USB busylight.
@@ -20,9 +20,10 @@ const CONFIG = path.join(core.ROOT, "light.json");
 const NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI" };
 
 // Ranked: the first that applies wins. hold = seconds a finished state keeps the light.
-const ORDER = ["approval", "failed", "working", "done", "idle"];
+const ORDER = ["approval", "stuck", "failed", "working", "done", "idle"];
 const DEFAULTS = {
   approval: { color: "#ff9f0a", blink: true },
+  stuck:    { color: "#ff6a00" },
   failed:   { color: "#ff3b30", hold: 60 },
   working:  { color: "#0a84ff" },
   done:     { color: "#30d158", hold: 30 },
@@ -42,6 +43,7 @@ function pick(snap, t = core.now(), cfg = {}) {
   const fresh = (s, name) => t - (s.ts || 0) <= (st[name].hold ?? 30);
   const rules = {
     approval: s => s.state === "permission",
+    stuck: s => !!s.stuck && (s.state === "tool" || s.state === "thinking"),
     failed: s => s.state === "error" && fresh(s, "failed"),
     working: s => s.state === "tool" || s.state === "thinking",
     done: s => s.state === "done" && fresh(s, "done"),
@@ -88,7 +90,7 @@ function render(template, v) {
 }
 
 function targets(cfg = {}) {
-  const list = Array.isArray(cfg.lights) ? cfg.lights : cfg.url ? [{ type: "webhook", ...cfg }] : [];
+  const list = Array.isArray(cfg.lights) ? cfg.lights : typeof cfg.url === "string" ? [{ type: "webhook", ...cfg }] : [];
   return list.filter(x => x && typeof x === "object");
 }
 
@@ -124,8 +126,8 @@ function request(target, v) {
   throw Error("Unknown light type: " + type);
 }
 
-async function send(target, v, timeout = 4000) {
-  const req = request(target, v);
+// Carry out a request() result: run the command, or make the HTTP call.
+async function deliver(req, timeout = 4000) {
   if (req.command) {
     await new Promise((resolve, reject) => execFile(req.command, req.args,
       { timeout, windowsHide: true }, err => err ? reject(err) : resolve()));
@@ -135,6 +137,7 @@ async function send(target, v, timeout = 4000) {
     body: req.method === "GET" ? undefined : JSON.stringify(req.body), signal: AbortSignal.timeout(timeout) });
   if (!res.ok) throw Error(`${req.method} ${new URL(req.url).host} answered ${res.status}`);
 }
+const send = (target, v, timeout = 4000) => deliver(request(target, v), timeout);
 
 function load(file = CONFIG) {
   try { return JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, "")); }
@@ -190,6 +193,7 @@ const EXAMPLE = {
   ],
   states: {
     approval: { color: "#ff9f0a", blink: true },
+    stuck: { color: "#ff6a00" },
     failed: { color: "#ff3b30", hold: 60 },
     working: { color: "#0a84ff" },
     done: { color: "#30d158", hold: 30 },
@@ -197,4 +201,4 @@ const EXAMPLE = {
   },
 };
 
-module.exports = { CONFIG, ORDER, DEFAULTS, EXAMPLE, states, pick, vars, render, targets, request, send, load, Light };
+module.exports = { CONFIG, ORDER, DEFAULTS, EXAMPLE, states, pick, vars, render, targets, httpUrl, request, send, deliver, load, Light };

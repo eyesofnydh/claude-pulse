@@ -52,7 +52,37 @@ const HIDE_IDLE_AFTER_SEC = 900;   // idle rows drop out of the list after this
 // view, so an approval prompt in one session beats another that's merely
 // working. Tweak these numbers and you've re-ranked what grabs your attention.
 const PRIORITY = { permission: 3, tool: 2, thinking: 2, error: 1, waiting: 1, idle: 0 };
-const pri = (s) => PRIORITY[s && s.state] || 0;
+// A working session that looks stuck (see stuckReason) ranks between an approval and work.
+const pri = (s) => (s && s.stuck && (s.state === "tool" || s.state === "thinking") ? 2.5 : PRIORITY[s && s.state] || 0);
+
+// ---- "looks stuck" ----------------------------------------------------------
+// Heuristics, not certainty, so the wording is always "looks stuck" and a reason:
+//  - the same tool failed STUCK_FAILS times in a row (the hook counts failStreak);
+//  - one tool call has been running STUCK_TOOL_SEC with no other event (a hung command);
+//  - thinking with no event at all for STUCK_QUIET_SEC.
+// Quiet-time checks are skipped while subagents run: they work without touching this record.
+// Past STALE_SEC a working session is treated as dead instead (see effective()).
+const STUCK_FAILS = 3;
+const STUCK_TOOL_SEC = 600;
+const STUCK_QUIET_SEC = 300;
+const SUBAGENT_TTL = 7200;
+const minutes = (sec) => Math.max(1, Math.floor(sec / 60)) + "m";
+
+function subagentCount(s, t = now()) {
+  return (Array.isArray(s.subagents) ? s.subagents : [])
+    .filter((a) => Array.isArray(a) && Number.isFinite(a[1]) && t - a[1] < SUBAGENT_TTL).length;
+}
+
+function stuckReason(s, t = now()) {
+  if (s.state !== "tool" && s.state !== "thinking") return "";
+  const fails = Number.isSafeInteger(s.failStreak) ? s.failStreak : 0;
+  if (fails >= STUCK_FAILS) return `${String(s.failTool || "A tool").slice(0, 40)} failed ${fails}× in a row`;
+  if (subagentCount(s, t)) return "";
+  const quiet = t - (s.ts || 0);
+  if (s.state === "tool" && quiet >= STUCK_TOOL_SEC) return `One tool call running for ${minutes(quiet)}`;
+  if (s.state === "thinking" && quiet >= STUCK_QUIET_SEC) return `No activity for ${minutes(quiet)}`;
+  return "";
+}
 
 const now = () => Math.floor(Date.now() / 1000);
 
@@ -78,10 +108,48 @@ function load() {
           !["thinking","tool","idle","done","error","permission","waiting"].includes(s.state)) continue;
       if (typeof s.sessionId !== "string" || !s.sessionId) s.sessionId = f;
       if (!Number.isFinite(s.ts)) s.ts = 0; // a bad timestamp reads as stale, never "working" forever
+      s.client = clientOf(s);
       out.push(s);
     } catch {}
   }
   return mergeSessions(out);
+}
+
+// -----------------------------------------------------------------------------
+// clientOf(): where a session runs, for labels like "Codex · Desktop".
+//  1. what the agent says about itself (Claude's entrypoint, the Codex rollout's client);
+//  2. otherwise the app that launched the agent, from the Windows process chain the hook
+//     records (nearest first): skip the hook's shell wrappers, take the agent, then its
+//     parent. An app straight above the agent hosts it ("Desktop", "VS Code"); a shell
+//     above it means a terminal, named after the app that hosts that terminal if any;
+//  3. otherwise "CLI".
+// -----------------------------------------------------------------------------
+const SHELLS = new Set(["bash.exe","sh.exe","zsh.exe","dash.exe","pwsh.exe","powershell.exe","cmd.exe",
+  "conhost.exe","openconsole.exe","wsl.exe","wslhost.exe","nu.exe","fish.exe"]);
+const APPS = {
+  "chatgpt.exe":"Desktop", "codex.exe":"Desktop", "claude.exe":"Desktop",
+  "code.exe":"VS Code", "code - insiders.exe":"VS Code", "cursor.exe":"Cursor", "windsurf.exe":"Windsurf",
+  "idea64.exe":"JetBrains", "pycharm64.exe":"JetBrains", "webstorm64.exe":"JetBrains", "rider64.exe":"JetBrains",
+  "goland64.exe":"JetBrains", "clion64.exe":"JetBrains", "phpstorm64.exe":"JetBrains", "rubymine64.exe":"JetBrains",
+};
+const TERMINALS = {"windowsterminal.exe":"Terminal", ...APPS};
+function clientOf(s) {
+  const said = {"claude-desktop":"Desktop", "claude-vscode":"VS Code", "Desktop":"Desktop", "VS Code":"VS Code"}[s.entrypoint];
+  if (said) return said;
+  const names = (Array.isArray(s.chain) ? s.chain : []).map(c => String(Array.isArray(c) ? c[1] : "").toLowerCase());
+  let i = 0;
+  while (i < names.length && SHELLS.has(names[i])) i++;       // the hook's own wrapper shells
+  const agent = names[i], parent = names[i + 1];
+  if (agent && parent) {
+    // (the Codex app is Codex.exe launching codex.exe: same name, different program)
+    if (APPS[parent]) return APPS[parent];
+    if (SHELLS.has(parent)) {                                   // run from a terminal
+      const host = TERMINALS[names.slice(i + 1).find(n => !SHELLS.has(n))];
+      if (host === "Terminal") return "Terminal";
+      if (host && host !== "Desktop") return host + " terminal";  // e.g. "VS Code terminal"
+    }
+  }
+  return "CLI";
 }
 
 // Same contract as windows/codex_monitor.py. A fallback may fill a gap only
@@ -105,6 +173,8 @@ function mergeSessions(rows) {
     const fill = row.observer === "watchwick-local-v2" && row.against === revision;
     const chosen = {...(fill ? row : hook), tokens:Math.max(number(row.tokens),number(hook.tokens))};
     if (row.entrypoint) chosen.entrypoint = row.entrypoint;
+    // The hook's process chain names the app; the rollout's own client field is the fallback.
+    chosen.client = hook.client && hook.client !== "CLI" ? hook.client : row.client || hook.client;
     if (!chosen.turnKey && row.state === "done" && hook.state === "done") chosen.turnKey = row.turnKey;
     if (fill && hook.chain) chosen.chain = hook.chain;
     hooks.set(sid,chosen);
@@ -154,6 +224,7 @@ function aggregate(states, t = now()) {
 function order(states, t = now()) {
   return states
     .map((s) => effective(s, t))
+    .map((s) => ({ ...s, stuck: stuckReason(s, t), subagentCount: subagentCount(s, t) }))
     .sort((a, b) => pri(b) - pri(a) || (b.ts || 0) - (a.ts || 0));
 }
 
@@ -223,5 +294,6 @@ function snapshot(t = now()) {
 module.exports = {
   ROOT, SESSIONS_DIR,
   STALE_SEC, PERMISSION_STALE_SEC, HIDE_IDLE_AFTER_SEC, PRIORITY,
-  load, mergeSessions, effective, aggregate, order, visible, displayNames, snapshot, pri, idle, now,
+  STUCK_FAILS, STUCK_TOOL_SEC, STUCK_QUIET_SEC,
+  load, mergeSessions, clientOf, stuckReason, subagentCount, effective, aggregate, order, visible, displayNames, snapshot, pri, idle, now,
 };

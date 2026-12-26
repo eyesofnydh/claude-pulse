@@ -65,6 +65,8 @@ WIRE = "#44504a"    # light string
 COAL = "#2b2f33"    # snowman eyes/buttons
 CARROT = "#ff8c3b"  # snowman nose
 BULBS = (BERRY, GOLD, HOLLY, ICE, PLUM)
+SNOW_FLAKES = 10        # falling flakes inside the capsule (was 22): a light, calm snowfall
+SNOW_SPEED = (8, 20)    # fall speed range, px/s at 100% scaling (was 13-34)
 
 # "Jingle Bells" opening phrase as (frequency Hz, duration ms); played on completion
 # when festive + sound are both on. winsound.Beep is synchronous, so it runs on a
@@ -135,7 +137,40 @@ ATTENTION = BUSY + ("permission",) + FAIL
 
 
 def pri(s):
+    if s.get("stuck") and s.get("state") in BUSY:
+        return 2.5                       # looks stuck: between an approval and plain work
     return PRIORITY.get(s.get("state"), 0)
+
+
+# "Looks stuck" and running subagents: same rules as stuckReason()/subagentCount() in core/state.js.
+STUCK_FAILS, STUCK_TOOL_SEC, STUCK_QUIET_SEC, SUBAGENT_TTL = 3, 600, 300, 7200
+
+
+def subagent_count(s, t):
+    subs = s.get("subagents") if isinstance(s.get("subagents"), list) else []
+    return sum(1 for a in subs if isinstance(a, list) and len(a) > 1
+               and isinstance(a[1], (int, float)) and t - a[1] < SUBAGENT_TTL)
+
+
+def stuck_reason(s, t):
+    if s.get("state") not in BUSY:
+        return ""
+    fails = s.get("failStreak") if isinstance(s.get("failStreak"), int) else 0
+    if fails >= STUCK_FAILS:
+        return f"{str(s.get('failTool') or 'A tool')[:40]} failed {fails}× in a row"
+    if subagent_count(s, t):
+        return ""
+    quiet = t - (s.get("ts") or 0)
+    if s.get("state") == "tool" and quiet >= STUCK_TOOL_SEC:
+        return f"One tool call running for {max(1, int(quiet // 60))}m"
+    if s.get("state") == "thinking" and quiet >= STUCK_QUIET_SEC:
+        return f"No activity for {max(1, int(quiet // 60))}m"
+    return ""
+
+
+def annotate(s, t):
+    s = effective(s, t)
+    return dict(s, stuck=stuck_reason(s, t), subagentCount=subagent_count(s, t))
 
 
 def now():
@@ -170,6 +205,39 @@ def load():
     return out
 
 
+# Where a session runs ("Desktop", "VS Code", "VS Code terminal"...): same rules as clientOf()
+# in core/state.js, from the agent's own entrypoint or the recorded process chain.
+SHELLS = {"bash.exe", "sh.exe", "zsh.exe", "dash.exe", "pwsh.exe", "powershell.exe", "cmd.exe",
+          "conhost.exe", "openconsole.exe", "wsl.exe", "wslhost.exe", "nu.exe", "fish.exe"}
+APPS = {"chatgpt.exe": "Desktop", "codex.exe": "Desktop", "claude.exe": "Desktop",
+        "code.exe": "VS Code", "code - insiders.exe": "VS Code", "cursor.exe": "Cursor", "windsurf.exe": "Windsurf",
+        **{n + "64.exe": "JetBrains" for n in ("idea", "pycharm", "webstorm", "rider", "goland", "clion",
+                                               "phpstorm", "rubymine")}}
+
+
+def client_of(s):
+    said = {"claude-desktop": "Desktop", "claude-vscode": "VS Code", "Desktop": "Desktop",
+            "VS Code": "VS Code"}.get(s.get("entrypoint"))
+    if said:
+        return said
+    chain = s.get("chain") if isinstance(s.get("chain"), list) else []
+    names = [str(c[1]).lower() if isinstance(c, list) and len(c) > 1 else "" for c in chain]
+    i = 0
+    while i < len(names) and names[i] in SHELLS:
+        i += 1
+    if i + 1 < len(names):
+        parent = names[i + 1]
+        if parent in APPS:
+            return APPS[parent]
+        if parent in SHELLS:
+            host = next((n for n in names[i + 1:] if n not in SHELLS), "")
+            if host == "windowsterminal.exe":
+                return "Terminal"
+            if APPS.get(host) not in (None, "Desktop"):
+                return APPS[host] + " terminal"
+    return "CLI"
+
+
 def effective(s, t):
     st = s.get("state")
     if st in ("thinking", "tool", "permission"):
@@ -182,7 +250,7 @@ def effective(s, t):
 def snapshot(extra=()):
     t = now()
     sessions = merge_sessions([*load(), *extra])
-    alls = sorted((effective(s, t) for s in sessions), key=lambda s: (pri(s), s.get("ts", 0)), reverse=True)
+    alls = sorted((annotate(s, t) for s in sessions), key=lambda s: (pri(s), s.get("ts", 0)), reverse=True)
 
     def resting(s):
         return s.get("state") not in ("permission", "thinking", "tool")
@@ -266,6 +334,7 @@ SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
 WM_HOTKEY = 0x0312
 MOD_ALT, MOD_CONTROL, MOD_NOREPEAT = 0x0001, 0x0002, 0x4000
 VK_P = 0x50
+VK_J = 0x4A
 MONITOR_DEFAULTTONEAREST = 2
 SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
 TOAST_MS = 4000          # how long the "finished" toast stays up
@@ -548,6 +617,10 @@ def single_instance():
             raise ctypes.WinError(ctypes.get_last_error())
         if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
             kernel32.CloseHandle(handle)
+            # Opening the app again brings the running widget back (see Tray.SHOW).
+            other = user32.FindWindowExW(ctypes.c_void_p(HWND_MESSAGE), None, "WatchwickTray", None)
+            if other:
+                user32.PostMessageW(other, 0x8000 + 0x58, 0, 0)
             sys.exit(0)
 
 
@@ -884,7 +957,7 @@ IDI_APPLICATION = 32512
 class Notifier:
     MSG = 0x8000 + 0x57                   # WM_APP + a private number
 
-    def __init__(self, on_click):
+    def __init__(self, on_click, cls="WatchwickNotify"):
         self.on_click = on_click
         self.hwnd = None
         self.added = False
@@ -896,13 +969,16 @@ class Notifier:
             wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
             wc.lpfnWndProc = ctypes.cast(self._proc, ctypes.c_void_p).value
             wc.hInstance = hinst
-            wc.lpszClassName = "WatchwickNotify"
+            wc.lpszClassName = cls
             user32.RegisterClassExW(ctypes.byref(wc))
             self._wc = wc
-            self.hwnd = user32.CreateWindowExW(0, "WatchwickNotify", "Watchwick", 0, 0, 0, 0, 0,
+            self.hwnd = user32.CreateWindowExW(0, cls, "Watchwick", 0, 0, 0, 0, 0,
                                                ctypes.c_void_p(HWND_MESSAGE), None, hinst, None) or None
-        except Exception:
+            if not self.hwnd:
+                raise ctypes.WinError(ctypes.get_last_error())
+        except Exception as e:
             self.hwnd = None
+            debug_log(f"{cls} window: {e!r}")
 
     def _nid(self):
         nid = NOTIFYICONDATAW()
@@ -961,6 +1037,120 @@ class Notifier:
         return user32.DefWindowProcW(h, msg, wp, lp)
 
 
+# The app's tray icon: always there, carries the notifications above (one icon, not two),
+# left click shows or hides the widget, right click opens the menu. A second launch of the
+# app posts SHOW to this window (see single_instance) instead of starting another copy.
+user32.CreatePopupMenu.restype = wintypes.HMENU
+user32.AppendMenuW.argtypes = [wintypes.HMENU, wintypes.UINT, ctypes.c_size_t, wintypes.LPCWSTR]
+user32.TrackPopupMenu.argtypes = [wintypes.HMENU, wintypes.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                  wintypes.HWND, ctypes.c_void_p]
+user32.DestroyMenu.argtypes = [wintypes.HMENU]
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.LoadImageW.restype = wintypes.HANDLE
+user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+user32.FindWindowExW.restype = wintypes.HWND
+user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+MF_STRING, MF_SEPARATOR, MF_CHECKED, MF_GRAYED = 0x0, 0x800, 0x8, 0x1
+TPM_RIGHTBUTTON, TPM_RETURNCMD, TPM_NONOTIFY = 0x2, 0x100, 0x80
+WM_CONTEXTMENU, WM_LBUTTONUP, NIN_SELECT, NIN_KEYSELECT = 0x7B, 0x202, 0x400, 0x401
+IMAGE_ICON, LR_LOADFROMFILE = 1, 0x10
+
+
+def debug_log(text):
+    # With PULSE_DEBUG set, problems the app would otherwise swallow go to ~/.claude/pulse/debug.log.
+    if os.environ.get("PULSE_DEBUG"):
+        try:
+            with open(os.path.join(ROOT, "debug.log"), "a", encoding="utf-8") as f:
+                f.write(time.strftime("%H:%M:%S ") + text + "\n")
+        except OSError:
+            pass
+
+
+def app_icon(size=16):
+    if os.path.isfile(ICON_FILE):
+        h = user32.LoadImageW(None, ICON_FILE, IMAGE_ICON, size, size, LR_LOADFROMFILE)
+        if h:
+            return h
+    return user32.LoadIconW(None, ctypes.c_void_p(IDI_APPLICATION))
+
+
+class Tray(Notifier):
+    SHOW = 0x8000 + 0x58                  # posted by a second launch of the app
+    CLASS = "WatchwickTray"
+
+    def __init__(self, on_click, on_select, on_menu, on_show):
+        self.on_select, self.on_menu, self.on_show = on_select, on_menu, on_show
+        super().__init__(on_click, cls=self.CLASS)
+        self.icon = app_icon(user32.GetSystemMetrics(49) or 16)    # SM_CXSMICON
+        self.add()
+
+    def add(self):
+        if not self.hwnd or self.added:
+            return
+        nid = self._nid()
+        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
+        nid.uCallbackMessage = self.MSG
+        nid.hIcon = self.icon
+        nid.szTip = "Watchwick"
+        if shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid)):
+            nid.uVersion = 4
+            shell32.Shell_NotifyIconW(NIM_SETVERSION, ctypes.byref(nid))
+            self.added = True
+
+    def tip(self, text):
+        if self.added:
+            nid = self._nid()
+            nid.uFlags = NIF_TIP
+            nid.szTip = text[:127]
+            shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(nid))
+
+    def remove(self):
+        pass                              # the tray icon stays; close() takes it away
+
+    def close(self):
+        if self.added:
+            shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self._nid()))
+            self.added = False
+        super().close()
+
+    def popup(self, items):
+        # items: [(label, callback, checked, enabled)] or None for a separator. Blocks until
+        # the menu closes, then runs the chosen callback.
+        menu = user32.CreatePopupMenu()
+        try:
+            for i, item in enumerate(items, 1):
+                if item is None:
+                    user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+                    continue
+                label, _, checked, enabled = item
+                user32.AppendMenuW(menu, MF_STRING | (MF_CHECKED if checked else 0) | (0 if enabled else MF_GRAYED), i, label)
+            x, y = cursor_pos() or (0, 0)
+            user32.SetForegroundWindow(self.hwnd)          # so the menu closes when you click elsewhere
+            cmd = user32.TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, x, y, 0, self.hwnd, None)
+            user32.PostMessageW(self.hwnd, 0, 0, 0)        # WM_NULL, as the docs ask
+        finally:
+            user32.DestroyMenu(menu)
+        if cmd and items[cmd - 1]:
+            items[cmd - 1][1]()
+
+    def _wndproc(self, h, msg, wp, lp):
+        try:
+            if msg == self.SHOW:
+                self.on_show()
+                return 0
+            if msg == self.MSG:
+                ev = lp & 0xFFFF
+                if ev in (NIN_SELECT, NIN_KEYSELECT):
+                    self.on_select()
+                    return 0
+                if ev == WM_CONTEXTMENU:
+                    self.on_menu()
+                    return 0
+        except Exception:
+            return 0
+        return super()._wndproc(h, msg, wp, lp)
+
+
 # ---- time spent waiting on you (written by the hooks, see recordWait in core/usage.js) ----
 def waits_today():
     day = time.strftime("%Y-%m-%d")
@@ -981,18 +1171,78 @@ def waits_today():
 # With ~/.claude/pulse/light.json present, the widget starts light/watch.js (Node) in the
 # background. The watcher turns the light off and exits once this widget closes (--parent),
 # and its lock file means a watcher already running from a terminal is left alone.
-def start_light():
-    import shutil, subprocess
-    node = shutil.which("node")
-    script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "light", "watch.js")
-    if not node or not os.path.isfile(os.path.join(ROOT, "light.json")) or not os.path.isfile(script):
+# ---- the app: where its files are, and the helper processes it runs ---------------------
+# From source, the repository; as the installed app (PyInstaller), the folder of Watchwick.exe,
+# which the installer fills with the same hooks/, core/, server/, web/ and light/ folders.
+FROZEN = bool(getattr(sys, "frozen", False))
+APP_DIR = os.path.dirname(sys.executable) if FROZEN else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ICON_FILE = os.path.join(APP_DIR, "windows", "watchwick.ico")
+DASHBOARD_PORT = 7878
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def node_exe():
+    import shutil
+    return shutil.which("node")
+
+
+def spawn_node(script, *args):
+    # A node helper that exits on its own when this process ends (--parent), with no console.
+    import subprocess
+    node, path = node_exe(), os.path.join(APP_DIR, *script.split("/"))
+    if not node or not os.path.isfile(path):
         return None
     try:
-        return subprocess.Popen([node, script, "--parent", str(os.getpid())], cwd=os.path.dirname(script),
+        return subprocess.Popen([node, path, *args, "--parent", str(os.getpid())], cwd=APP_DIR,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 creationflags=0x08000000)          # CREATE_NO_WINDOW
     except OSError:
         return None
+
+
+def start_light():
+    # busylight / phone alerts watcher, only when light.json exists
+    if not os.path.isfile(os.path.join(ROOT, "light.json")):
+        return None
+    return spawn_node("light/watch.js")
+
+
+def port_open(port, host="127.0.0.1"):
+    import socket
+    try:
+        with socket.create_connection((host, port), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+def start_command():
+    # What Windows runs at sign-in for "Start with Windows".
+    if FROZEN:
+        return f'"{sys.executable}"'
+    pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    return f'"{pyw if os.path.isfile(pyw) else sys.executable}" "{os.path.abspath(__file__)}"'
+
+
+def autostart_get():
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            return bool(winreg.QueryValueEx(k, "Watchwick")[0])
+    except OSError:
+        return False
+
+
+def autostart_set(on):
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        if on:
+            winreg.SetValueEx(k, "Watchwick", 0, winreg.REG_SZ, start_command())
+        else:
+            try:
+                winreg.DeleteValue(k, "Watchwick")
+            except FileNotFoundError:
+                pass
 
 
 # ---- the pill --------------------------------------------------------------------
@@ -1087,8 +1337,18 @@ class Pill:
         self.bursts = []               # New Year's Eve confetti bursts
         self._burst_t = time.monotonic()
         self.toggle_event = threading.Event()
-        self.notifier = Notifier(self.on_notify_click)   # Windows notification for a long approval wait
-        self.light = start_light()     # busylight watcher, only when light.json exists
+        self.jump_event = threading.Event()   # Ctrl+Alt+J: jump to the agent that needs you
+        self.show_event = threading.Event()   # a second launch of the app: bring the widget back
+        # Tray icon (menu, show/hide), which also shows the notifications for long approval waits.
+        self.notifier = Tray(self.on_notify_click, on_select=self.toggle_event.set,
+                             on_menu=self.tray_menu, on_show=self.show_event.set)
+        if not self.notifier.added:                  # no tray (Explorer not running): notifications only
+            self.notifier.close()
+            self.notifier = Notifier(self.on_notify_click)
+        self.light = start_light()     # busylight / phone alerts watcher, only when light.json exists
+        self.server = None             # dashboard server we started (on demand, or for the phone view)
+        if self.prefs.get("phone"):
+            self.start_server()
         self.notified = set()          # once per continuous approval, even across source changes
         self.wait_check_t = 0.0        # last time open approvals were checked against the foreground
         self.note = None               # (text, until) short message in the footer, e.g. a failed jump
@@ -1160,14 +1420,17 @@ class Pill:
         if save:
             save_prefs(self.prefs)
 
-    # -- global hotkey (Ctrl+Alt+P) runs on its own thread with a message loop
+    # -- global hotkeys run on their own thread with a message loop: Ctrl+Alt+P shows/hides the
+    #    widget, Ctrl+Alt+J jumps to the agent that needs you. Either may be taken by another app.
     def _hotkey_loop(self):
-        if not user32.RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_P):
+        ok_p = user32.RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_P)
+        ok_j = user32.RegisterHotKey(None, 2, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_J)
+        if not (ok_p or ok_j):
             return
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             if msg.message == WM_HOTKEY:
-                self.toggle_event.set()
+                (self.jump_event if msg.wParam == 2 else self.toggle_event).set()
 
     # -- fullscreen app in the foreground? (then we get out of the way / DND)
     def fullscreen_active(self):
@@ -1219,13 +1482,17 @@ class Pill:
         proj = clip(b.get("project", ""), 24)
         if st == "permission":
             word, color, parts = "Needs approval", AMBER, [proj, fmt_dur(t - self.wait_since(b))]
+        elif b.get("stuck") and st in BUSY:
+            word, color, parts = "Looks stuck", AMBER, [proj, clip(b["stuck"], 34)]
         elif st in FAIL:
             word, color, parts = "Failed", RED, [proj, clip(b.get("label", ""), 30)]
         elif st in BUSY:
             word = "Thinking…" if st == "thinking" else "Working"
             color = TEXT
             lab = "" if self.prefs.get("privacy") else clip(b.get("label", ""), 40)
-            parts = [lab, proj, fmt_dur(t - b["startedAt"]) if b.get("startedAt") else ""]
+            n = b.get("subagentCount") or 0
+            parts = [lab, proj, f"{n} subagent{'s' if n != 1 else ''}" if n else "",
+                     fmt_dur(t - b["startedAt"]) if b.get("startedAt") else ""]
         elif st == "done":
             word, color, parts = "Done", OK, [proj, fmt_dur((b.get("turnMs") or 0) / 1000)]
         elif b.get("label") == "Interrupted":
@@ -1477,16 +1744,16 @@ class Pill:
     # render) so the collapsed and expanded layouts both get the same scene.
     def _seed_snow(self, W, H):
         self.flakes = []
-        for _ in range(22):
+        for _ in range(SNOW_FLAKES):
             self.flakes.append({
                 "x": random.random(),                       # horizontal position, 0..1 of W
                 "y": random.random() * H,                   # vertical, pixels
-                "vy": self.S(random.uniform(13, 34)),       # fall speed, px/s
-                "r": max(1, self.S(random.choice((1, 1, 1.5, 2)))),
-                "amp": self.S(random.uniform(3, 9)),        # sideways sway
-                "w": random.uniform(0.6, 1.6),              # sway speed
+                "vy": self.S(random.uniform(*SNOW_SPEED)),  # fall speed, px/s
+                "r": max(1, self.S(random.choice((1, 1, 1, 1.5)))),
+                "amp": self.S(random.uniform(2, 6)),        # sideways sway
+                "w": random.uniform(0.4, 1.1),              # sway speed
                 "ph": random.uniform(0, 6.28),              # sway phase
-                "col": random.choice((SNOWC, SNOWC, FLURRY)),
+                "col": random.choice((SNOWC, FLURRY, FLURRY)),
                 "conf": random.choice(BULBS),               # colour used on New Year's Eve
             })
         self._snow_wh = (W, H)
@@ -1981,7 +2248,8 @@ class Pill:
                     self.glyph(*self.moving[-1])
             if loud and h >= S(42):
                 fade = (h - S(32)) / max(1, self.slot_h(s) - S(32))
-                word, col = words.get(sst, ("Idle", FAINT))
+                word, col = (("Stuck", AMBER) if s.get("stuck") and sst in BUSY
+                             else words.get(sst, ("Idle", FAINT)))
                 if s.get("label") == "Interrupted":
                     word = "Stopped"
                 c.create_text(cx, y + S(36), text=word, fill=lerp_color(PANEL, col, fade), font=self.f_tiny)
@@ -2114,11 +2382,15 @@ class Pill:
             self.glyph(*self.moving[-1])
             if sst == "permission":
                 rtext, rc = "needs approval  ·  " + fmt_short(sn["t"] - self.wait_since(s)), AMBER
+            elif s.get("stuck") and sst in BUSY:
+                rtext, rc = "looks stuck  ·  " + clip(s["stuck"], 30), AMBER
             elif sst in FAIL:
                 rtext, rc = "failed", RED
             elif sst in BUSY:
                 d = fmt_dur(sn["t"] - s["startedAt"]) if s.get("startedAt") else ""
-                rtext, rc = "  ·  ".join(xx for xx in ("Working" if self.prefs.get("privacy") else clip(s.get("label", ""), 24), d) if xx), ACCENT
+                n = s.get("subagentCount") or 0
+                rtext, rc = "  ·  ".join(xx for xx in ("Working" if self.prefs.get("privacy") else clip(s.get("label", ""), 24),
+                                                      f"{n} sub" if n else "", d) if xx), ACCENT
             elif sst == "done":
                 rtext, rc = "done" + (f"  ·  {fmt_dur((s.get('turnMs') or 0) / 1000)}" if s.get("turnMs") else ""), OK
             else:
@@ -2305,6 +2577,13 @@ class Pill:
 
     def tick(self):
         changed = False
+        if self.jump_event.is_set():
+            self.jump_event.clear()
+            self.jump_to_needed()
+        if self.show_event.is_set():
+            self.show_event.clear()
+            self.force_hidden = True                 # the branch below flips it back to shown
+            self.toggle_event.set()
         if self.toggle_event.is_set():
             self.toggle_event.clear()
             self.force_hidden = not self.force_hidden
@@ -2602,8 +2881,12 @@ class Pill:
             word, col = words.get(st, ("Idle", FAINT))
             if s.get("label") == "Interrupted":
                 word = "Interrupted"
+            if s.get("stuck") and st in BUSY:
+                word, col = "Looks stuck: " + s["stuck"], AMBER
+            elif s.get("subagentCount") and st in BUSY:
+                word += f"  ·  {s['subagentCount']} subagent{'s' if s['subagentCount'] != 1 else ''}"
             el = self.slot_elapsed(s)
-            lines.append((clip(s.get("project") or "session", 40), self.f_rowb, TEXT, S(8)))
+            lines.append((clip(s.get("project") or "session", 32) + "  ·  " + client_of(s), self.f_rowb, TEXT, S(8)))
             lines.append(("  ·  ".join(x for x in (word, el) if x), self.f_meta, col, S(2)))
             task = "" if self.prefs.get("privacy") else (s.get("label") if st in BUSY else s.get("name"))
             if task:
@@ -2780,39 +3063,66 @@ class Pill:
         if s:
             self.jump(s)
 
+    def needs_you(self, s):
+        # what a notification is about: "approval" after NOTIFY_AFTER seconds, "stuck", or None
+        if s.get("state") == "permission":
+            return "approval" if self.snap["t"] - self.wait_since(s) >= NOTIFY_AFTER else None
+        return "stuck" if s.get("stuck") and s.get("state") in BUSY else None
+
     def check_waits(self):
-        # A notification when an approval has waited NOTIFY_AFTER seconds and you are not already
-        # looking at that agent's window. Once per prompt; several due at once share one.
-        live = {s.get("sessionId") for s in self.snap["visible"] if s.get("state") == "permission"}
+        # A notification when an approval has waited NOTIFY_AFTER seconds, or a session looks stuck,
+        # and you are not already looking at that agent's window. Once per prompt / per stuck spell;
+        # several due at once share one.
+        live = {(s.get("sessionId"), "stuck" if s.get("stuck") and s.get("state") in BUSY else "approval")
+                for s in self.snap["visible"]
+                if s.get("state") == "permission" or (s.get("stuck") and s.get("state") in BUSY)}
         if self.notifier.added and not live:
-            self.notifier.remove()           # every approval answered: no tray icon left behind
+            self.notifier.remove()           # nothing needs you any more: no tray icon left behind
         if not self.pref("notify") or self.prefs.get("dnd") or self.force_hidden or not self.notifier.hwnd:
             return
         t, now = self.snap["t"], time.monotonic()
         self.notified &= live
-        due = [s for s in self.snap["visible"] if s.get("state") == "permission"
-               and s.get("sessionId") not in self.notified
-               and t - self.wait_since(s) >= NOTIFY_AFTER]
+        due = [(s, why) for s in self.snap["visible"] for why in (self.needs_you(s),)
+               if why and (s.get("sessionId"), why) not in self.notified]
         if not due or now - self.wait_check_t < 2:
             return
         self.wait_check_t = now
         out = []
-        for s in due:
+        for s, why in due:
             try:
                 h = find_window(s)
             except Exception:
                 h = None
             if h and is_foreground(h):
                 continue                     # you're looking at it; ask again if you look away
-            self.notified.add(s.get("sessionId"))
-            out.append(s)
+            self.notified.add((s.get("sessionId"), why))
+            out.append((s, why))
         if not out:
             return
-        first = out[0]
-        title = f"{agent(first)} needs approval" if len(out) == 1 else f"{len(out)} agents need approval"
-        text = "\n".join(f"{clip(s.get('project') or 'session', 40)}  ·  waiting {fmt_dur(t - self.wait_since(s))}"
-                         for s in out[:3])
+        first, why = out[0]
+        if len(out) == 1:
+            title = f"{agent(first)} " + ("needs approval" if why == "approval" else "looks stuck")
+        else:
+            title = f"{len(out)} agents need you"
+        text = "\n".join(f"{clip(s.get('project') or 'session', 40)}  ·  " +
+                         (f"waiting {fmt_dur(t - self.wait_since(s))}" if w == "approval" else clip(s["stuck"], 40))
+                         for s, w in out[:3])
         self.notifier.show(title, text + "\nClick to open it.", first.get("sessionId"), sound=self.pref("sound"))
+
+    def jump_to_needed(self):
+        # Ctrl+Alt+J: the approval that has waited longest, else a session that looks stuck, else a
+        # recent failure, else the busiest session. Nothing live: a short beep.
+        vis = self.snap["visible"]
+        waiting = sorted((s for s in vis if s.get("state") == "permission"), key=self.wait_since)
+        pick = (waiting[:1] or [s for s in vis if s.get("stuck") and s.get("state") in BUSY][:1]
+                or [s for s in vis if s.get("state") in FAIL][:1] or [s for s in vis if s.get("sessionId")][:1])
+        if pick:
+            self.jump(pick[0])
+        else:
+            try:
+                winsound.MessageBeep(0x40)
+            except RuntimeError:
+                pass
 
     def waits(self):
         if time.monotonic() - self._waits[0] > 5:
@@ -2826,6 +3136,99 @@ class Pill:
         if n:
             return f"Waited on you {fmt_dur(ms // 1000) or 'under 1s'} today  ·  {n}×", FAINT
         return "Click a session to open its window", FAINT
+
+    # -- the app: tray menu, dashboard server, phone view, alerts, start with Windows
+    def start_server(self, restart=False):
+        # Our own dashboard server, with --phone when the phone view is on. A dashboard that
+        # someone started by hand on the same port is used as it is.
+        if self.server and self.server.poll() is None:
+            if not restart:
+                return True
+            self.server.terminate()
+            try:
+                self.server.wait(3)
+            except Exception:
+                pass
+            self.server = None
+        elif port_open(DASHBOARD_PORT):
+            return True
+        args = [str(DASHBOARD_PORT)] + (["--phone"] if self.prefs.get("phone") else [])
+        self.server = spawn_node("server/serve.js", *args)
+        if not self.server:
+            self.flash("Watchwick needs Node.js for the dashboard")
+            return False
+        for _ in range(25):                          # up to 2.5 s for it to listen
+            if port_open(DASHBOARD_PORT) or self.server.poll() is not None:
+                break
+            time.sleep(0.1)
+        if self.server.poll() is not None:
+            self.server = None
+            self.flash(f"The dashboard could not start on port {DASHBOARD_PORT}")
+            return False
+        return True
+
+    def open_dashboard(self, fragment=""):
+        import webbrowser
+        if self.start_server():
+            webbrowser.open(f"http://127.0.0.1:{DASHBOARD_PORT}/{fragment}")
+
+    def toggle_phone(self):
+        self.prefs["phone"] = not self.prefs.get("phone")
+        save_prefs(self.prefs)
+        mine = self.server and self.server.poll() is None
+        if self.prefs["phone"] or mine:
+            if not mine and port_open(DASHBOARD_PORT):
+                self.flash("Close the other dashboard first: it is using port 7878")
+                return
+            self.start_server(restart=True)
+        if self.prefs["phone"]:
+            self.open_dashboard("#pair")
+
+    def light_running(self):
+        return bool(self.light and self.light.poll() is None)
+
+    def toggle_light(self):
+        if self.light_running():
+            self.light.terminate()
+            self.light = None
+        else:
+            self.light = start_light()
+
+    def toggle_autostart(self):
+        try:
+            autostart_set(not autostart_get())
+        except OSError:
+            self.flash("Couldn't change Start with Windows")
+
+    def flash(self, text, sec=6):
+        # A problem from the tray menu: a notification (the widget may be collapsed or hidden),
+        # and the footer note for when it is open.
+        self.note = (text, time.monotonic() + sec)
+        if isinstance(self.notifier, Tray):
+            self.notifier.show("Watchwick", text, None, sound=False)
+        self.render()
+
+    def tray_menu(self):
+        has_node = bool(node_exe())
+        alerts = os.path.isfile(os.path.join(ROOT, "light.json"))
+        items = [
+            ("Open dashboard", self.open_dashboard, False, has_node),
+            ("Pair a phone…", lambda: self.open_dashboard("#pair"), False, has_node and bool(self.prefs.get("phone"))),
+            None,
+            ("Show widget\tCtrl+Alt+P", self.toggle_event.set, not self.force_hidden, True),
+            ("Jump to who needs you\tCtrl+Alt+J", self.jump_event.set, False, True),
+            ("Phone view on home Wi-Fi", self.toggle_phone, bool(self.prefs.get("phone")), has_node),
+        ]
+        if alerts:
+            items.append(("Phone alerts and light", self.toggle_light, self.light_running(), has_node))
+        items += [
+            ("Start with Windows", self.toggle_autostart, autostart_get(), True),
+            None,
+            ("Quit Watchwick", self.root.destroy, False, True),
+        ]
+        if not has_node:
+            items.insert(0, ("Install Node.js for the dashboard and phone", lambda: None, False, False))
+        self.notifier.popup(items)
 
     def collapse(self):
         self.leave_job = None
