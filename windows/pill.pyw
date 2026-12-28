@@ -1998,7 +1998,7 @@ class Pill:
 
     def _draw_lights(self, fx, t):
         # string lights draped INSIDE, just under the panel's top edge, gently sagging
-        c, S = self.c, self.S
+        S = self.S
         x0, x1 = fx["bx0"] + S(12), fx["bx1"] - S(12)
         if x1 - x0 < S(20):
             return
@@ -2162,17 +2162,15 @@ class Pill:
                 # Heights snap (no ease) on the first collapsed frame after the list, the sliver or
                 # the capsule, so opening/closing stays an instant snap; after that they ease.
                 side_rows, bodyH, bodyH_max, bodyH_fin = self.side_layout(slots, snap=not self.side_prev or peek or self.pref("calm"))
-                # Each end melts into the edge with a long S-curve (edge_wave_flat) reaching `tail`
+                # Each end melts into the edge with a long S-curve (edge_wave_flat) reaching `ear`
                 # beyond the body, so the window is just the panel: nothing hangs below it.
-                tail, gl, bump = S(34), 0, 0
-                ear = tail
+                ear = S(34)
                 panel_h, max_h, fin_h = bodyH + 2 * ear, bodyH_max + 2 * ear, bodyH_fin + 2 * ear
-                # The panel stays centred on cy with the bump hanging below it, all kept inside the
-                # work area. While easing, the window is sized for the larger of old/new heights
+                # The panel stays centred on cy, kept inside the work area. While easing, the window is sized for the larger of old/new heights
                 # (resizing a transparent topmost window every frame flickers) and the panel is
                 # drawn at its eased height inside it; the window shrinks to fit when the ease ends.
-                fy = int(max(top, min(cy - fin_h / 2, bottom - fin_h - bump)))
-                self.panel_span = (fy, fy + fin_h + bump)
+                fy = int(max(top, min(cy - fin_h / 2, bottom - fin_h)))
+                self.panel_span = (fy, fy + fin_h)
                 if peek:
                     # Peek: a slim bar flush with the edge, same centre, about the body's height.
                     # It stays inside this monitor's work area (another screen may sit to the right).
@@ -2181,11 +2179,11 @@ class Pill:
                     y = int(fy + fin_h / 2 - total_h / 2)
                     bx0, bx1, byTop, byBot = 0, W, 0, total_h
                 else:
-                    W, total_h = bodyW + gl, max_h + bump
+                    W, total_h = bodyW, max_h
                     x = right_wa - W
                     y = int(max(top, min(cy - max_h / 2, bottom - total_h)))
-                    py = int(max(top, min(cy - panel_h / 2, bottom - panel_h - bump)))
-                    bx0, bx1, byTop, byBot = gl, W, py - y + ear, py - y + ear + bodyH
+                    py = int(max(top, min(cy - panel_h / 2, bottom - panel_h)))
+                    bx0, bx1, byTop, byBot = 0, W, py - y + ear, py - y + ear + bodyH
         else:
             self.easing = False
             bodyW = EW if opening else CW
@@ -2701,10 +2699,11 @@ class Pill:
     def _draw_footer_icons(self, bx0, bx1, fy):
         S, c, on = self.S, self.c, self.pref
         # (glyph, on?, hover label, callback). on? is None for actions, which have no
-        # on/off state and are drawn neutral. Glyphs were picked by rendering them from both Segoe Fluent Icons and Segoe MDL2 Assets (same codepoints in each).
-        def tog(key, name, g_on, g_off=None):
+        # on/off state and are drawn neutral. Glyphs were picked by rendering them from both
+        # Segoe Fluent Icons and Segoe MDL2 Assets (same codepoints in each).
+        def tog(key, name, g_on, g_off):
             v = on(key)
-            return (g_on if v or g_off is None else g_off, v,
+            return (g_on if v else g_off, v,
                     f"{name}: {'on' if v else 'off'}", lambda: self.option(key))
         toggles = [
             tog("sound", "Sound", "", ""),            # speaker with waves / speaker muted
@@ -3298,7 +3297,7 @@ class Pill:
         # Side dock: to the LEFT of the dock, centred on that agent's slot (else the dock's centre).
         # Notch / floating: centred just below the capsule, or just above it if the open list
         # leaves no room below. Always clamped to this monitor's work area.
-        S, gap = self.S, self.S(6)
+        gap = self.S(6)
         l, top, r, b = self.area()
         rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
         if self.prefs.get("dock") == "right":

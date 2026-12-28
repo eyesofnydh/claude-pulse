@@ -45,7 +45,7 @@ header .wrap{height:78px;display:flex;align-items:center;gap:14px}
 nav{margin-left:auto;gap:4px!important}
 .ctl{width:36px;height:36px;border-radius:10px;color:var(--muted)}
 nav .ctl{border:1px solid var(--edge);background:var(--subtle)}nav .ctl:hover{color:var(--ink);border-color:var(--sub)}
-.ctl[aria-pressed=true],.ctl.chosen{color:var(--accent);background:var(--tint)}
+.ctl[aria-pressed=true]{color:var(--accent);background:var(--tint)}
 .mode{height:34px;font-size:12px;font-weight:550;gap:8px;border-radius:40px;border:1px solid var(--edge);padding:0 13px;margin-right:12px;color:var(--accent)}
 .mode:before,.status:before{content:"";width:6px;height:6px;border-radius:99px;background:currentColor}
 .mode[data-mode=demo]{color:var(--violet)}.mode[data-mode=offline]{color:var(--warm)}
@@ -120,6 +120,16 @@ footer .icon{width:15px;height:15px}
 .usageRow strong{font-size:17px;font-weight:550;text-align:right}
 .track{background:var(--edge);height:7px;border-radius:20px;overflow:hidden}.track i{height:100%;display:block;background:var(--agent)}
 #details p{margin-top:18px}
+#activity{padding:24px 28px;margin-top:18px}
+.cal{display:grid;grid-template-rows:14px repeat(7,1fr);grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;margin:16px 0 14px}
+.cal span{font-size:11px;line-height:12px;color:var(--sub);white-space:nowrap;width:0}
+.cal i{width:100%;aspect-ratio:1;max-height:18px;border-radius:min(22%,5px);background:var(--subtle);box-shadow:inset 0 0 0 1px var(--edge)}
+.cal i[data-l]{cursor:pointer}.cal i:hover,.cal i.on{outline:2px solid var(--ink);outline-offset:1px}
+.cal i[data-l="1"],.key i:nth-of-type(2){background:color-mix(in srgb,var(--orange) 28%,var(--surface))}
+.cal i[data-l="2"],.key i:nth-of-type(3){background:color-mix(in srgb,var(--orange) 50%,var(--surface))}
+.cal i[data-l="3"],.key i:nth-of-type(4){background:color-mix(in srgb,var(--orange) 75%,var(--surface))}
+.cal i[data-l="4"],.key i:nth-of-type(5){background:var(--orange)}
+.key{gap:4px;font-size:11px;color:var(--sub)}.key i{width:11px;height:11px;border-radius:3px;background:var(--subtle);box-shadow:inset 0 0 0 1px var(--edge)}
 #island{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:11px;max-width:94vw;
  border:1px solid color-mix(in srgb,var(--tone) 55%,var(--edge));background:color-mix(in srgb,var(--raised) 94%,transparent);
  backdrop-filter:blur(24px) saturate(170%);border-radius:30px;box-shadow:0 12px 35px #0006,0 2px 6px #0003;
@@ -177,7 +187,7 @@ code{font:12px var(--mono);word-break:break-word;background:var(--subtle);paddin
  .status{grid-area:state;justify-self:end;font-size:11px}.pin{grid-area:pin;width:30px;height:31px}
  .duration{grid-area:time;justify-self:end;margin-right:30px}.tokens{grid-area:tokens;justify-self:end;white-space:nowrap}
  .tokens,.duration{font-size:11px}.tokens:after{content:" tok"}.usageRow{grid-template-columns:1.2fr .7fr 1fr}.track{display:none}
- #details{padding:18px}.usageRow strong{font-size:14px}
+ #details,#activity{padding:18px}.cal{gap:2px}.usageRow strong{font-size:14px}
 }
 @media(max-width:380px){header .wrap{width:calc(100% - 20px);gap:3px}.logo svg{width:22px}.mode{gap:4px;padding:0 6px}}
 @media(max-width:520px){
@@ -258,6 +268,11 @@ code{white-space:pre-wrap;line-height:1.8}
   <div class="line spread"><h2 id="breakdown">Usage by agent</h2><button class="secondary" id="range">Last 7 days</button></div>
   <div id="agents"></div>
   <p class="sub">Estimates use locally reported token counts, including cache usage where available. Missing data is excluded. Select a day on the chart to see its breakdown.</p>
+ </section>
+ <section class="card" id="activity" hidden>
+  <div class="line spread"><h2>Activity</h2><span class="sub">Last 26 weeks</span></div>
+  <div class="cal" id="cal" role="img"></div>
+  <div class="line spread"><span class="sub" id="calText"></span><span class="line key" aria-hidden="true">Less<i></i><i></i><i></i><i></i><i></i>More</span></div>
  </section>
  <footer class="line spread"><span class="line gap" id="footnote"></span><button class="link" id="setup">Connect an agent</button></footer>
 </main>
@@ -558,6 +573,43 @@ function chart(){
   return '<div class="usageRow '+p+'"><div class="line">'+logo(p)+names[p]+'</div><div class="track"><i style="width:'+share+'%"></i></div><span class="muted">'+(selected[p]?share+"%":"—")+'</span><strong class="mono">'+(selected[p]?num(selected[p]):"—")+'</strong></div>';
  }).join(""));
 }
+// Activity calendar: one square per day, a column per week (Monday first).
+let calKey="", calPick="";
+function calendar(){
+ const c=data.calendar;
+ $("activity").hidden=view!=="analytics"||!c;
+ if($("activity").hidden)return;
+ const week=new Map((data.history||[]).map(d=>[d.date,sum(d)]));
+ const days=c.totals.map((n,i)=>{
+  const d=new Date(c.end+"T12:00:00");d.setDate(d.getDate()-(c.totals.length-1-i));
+  const date=[d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
+  return {date,d,n:week.has(date)?week.get(date):n};
+ });
+ const id=JSON.stringify([days.map(x=>x.n),c.end,calPick]);
+ if(id===calKey)return;
+ calKey=id;
+ const max=Math.max(1,...days.map(x=>x.n)), used=days.filter(x=>x.n), best=used.reduce((a,x)=>x.n>(a?.n||0)?x:a,null);
+ const lead=(days[0].d.getDay()+6)%7, cells=[];
+ let month=-1, labelled=-9;
+ for(let w=0;w*7<days.length+lead;w++){
+  const first=days[Math.max(0,w*7-lead)], m=first.d.getMonth(), show=m!==month&&w-labelled>=3;
+  if(show){month=m;labelled=w}
+  cells.push("<span>"+(show?first.d.toLocaleDateString("en-US",{month:"short"}):"")+"</span>");
+  for(let r=0;r<7;r++){
+   const x=days[w*7+r-lead];
+   if(!x){cells.push('<i style="visibility:hidden"></i>');continue}
+   const l=x.n?Math.max(1,Math.ceil(4*Math.sqrt(x.n/max))):0;
+   cells.push('<i data-d="'+x.date+'" data-l="'+l+'"'+(x.date===calPick?' class="on"':"")+' title="'+calLabel(x)+'"></i>');
+  }
+ }
+ $("cal").innerHTML=cells.join("");
+ const all=used.length?used.length+" active day"+(used.length===1?"":"s")+" · busiest "+calLabel(best):"Your busy days will fill in here as you work.";
+ const pick=days.find(x=>x.date===calPick);
+ $("cal").setAttribute("aria-label","Daily token use over 26 weeks. "+all);
+ txt($("calText"),pick?calLabel(pick):all);
+}
+const calLabel=x=>dateName(x,{month:"short",day:"numeric"})+": "+(x.n?num(x.n)+" tokens":"no reported usage");
+$("cal").onclick=e=>{const d=e.target.dataset?.d;if(!d)return;calPick=calPick===d?"":d;calendar()};
 function renderConnected(){
  const el=$("connected");if(!el)return;
  const provs=[...new Set(data.sessions.map(s=>s.provider))];
@@ -572,7 +624,7 @@ function renderInspect(){
  txt($("pinFocus"),pinned===id?"Unpin session":"Pin session");
  $("pinFocus").onclick=()=>{pin(id);$("modal").close()};
 }
-function render(){renderFocus();renderRows();timers();chart();renderConnected();if($("modal").open&&!$("inspect").hidden)renderInspect()}
+function render(){renderFocus();renderRows();timers();chart();calendar();renderConnected();if($("modal").open&&!$("inspect").hidden)renderInspect()}
 const completedTurns=new Map();
 function ingest(snap){
  const sessions=snap.sessions.map(s=>({...s,provider:Object.hasOwn(names,s.provider)?s.provider:"claude"}));
@@ -595,7 +647,7 @@ function setView(next){
  for(const k of ["overview","analytics"]) $(k).setAttribute("aria-pressed",k===view);
  html($("openUsage"),svg(usage?"back":"arrow"));
  $("openUsage").title=usage?"Back to overview":"View usage";$("openUsage").setAttribute("aria-label",$("openUsage").title);
- if(!usage){day=6;weekly=false}chart();
+ if(!usage){day=6;weekly=false;calPick=""}chart();calendar();
 }
 function setMode(next){
  mode=next;$("mode").dataset.mode=next;
@@ -614,6 +666,15 @@ function sampleWeek(){
   return {date:[date.getFullYear(),String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-"),claude,codex,gemini,waitMs:ms,waits:n,waitMax:max};
  });
 }
+function sampleCalendar(history){
+ let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+ const totals=Array.from({length:182},(_,i)=>{
+  const d=new Date();d.setDate(d.getDate()-181+i);
+  const weekend=d.getDay()%6===0, busy=.35+.65*i/181;
+  return rnd()<(weekend?.7:.14)?0:Math.round(26000*busy*(.15+rnd()*.85));
+ });
+ return {end:history.at(-1).date,totals};
+}
 function demo(){
  setMode("demo");
  const start=time(),history=sampleWeek();
@@ -631,7 +692,7 @@ function demo(){
   if(step>=16)Object.assign(a,{state:"done",label:"Completed",startedAt:0,turnMs:108000});
   if(step>=22)Object.assign(b,{state:"done",label:"Completed",startedAt:0,turnMs:58000});
   const sessions=step<6||step>=12&&step<16?[a,b,c]:[b,a,c];
-  ingest({sessions,active:sessions.filter(s=>s.state!=="done").length,history});
+  ingest({sessions,active:sessions.filter(s=>s.state!=="done").length,history,calendar:sampleCalendar(history)});
  }
  tick();demoTimer=setInterval(tick,1000);
 }
@@ -647,7 +708,7 @@ function start(isDemo){
  feed.onmessage=e=>{const snap=JSON.parse(e.data);data.viewer=snap.viewer;setMode("live");ingest(snap)};
  feed.onerror=()=>{
   const phone=onPhone();
-  setMode("offline");ingest({sessions:[],history:data.history,viewer:data.viewer});
+  setMode("offline");ingest({sessions:[],history:data.history,calendar:data.calendar,viewer:data.viewer});
   // A phone that was signed out gets told how to pair again instead of retrying forever.
   if(phone)fetch("/state").then(r=>{if(r.status===403){feed.close();txt($("notice"),"This phone was signed out. Pair it again on the computer: Settings, Pair a phone.")}}).catch(()=>{});
  };

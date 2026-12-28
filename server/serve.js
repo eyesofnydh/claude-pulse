@@ -53,17 +53,21 @@ const EXPIRED = notice("This pairing link has expired",
 // opts.phone: a Phone (see phone.js) to also serve paired phones; leave it out for this computer only.
 function createServer({phone = null} = {}) {
   const channels = {local:{clients:new Set(), last:null}, phone:{clients:new Set(), last:null}};
-  let interval, history, checked = 0, day;
+  let interval, history, checked = 0, day, calendar, calendarAt = 0;
   function sample(viewer = "local") {
     const date = new Date();
     if (!history || Date.now()-checked >= 3000 || day !== usage.key(date)) {
       history = usage.history(date); checked = Date.now(); day = usage.key(date);
     }
+    // Six months of daily totals change slowly; the page takes this week from `history`.
+    if (!calendar || calendar.end !== day || Date.now()-calendarAt >= 60000) {
+      calendar = usage.calendar(date); calendarAt = Date.now();
+    }
     const snap = core.snapshot();
     let sessions = snap.sessions.map(publicState);
     if (viewer === "phone") sessions = sessions.map(phoneState);
     return JSON.stringify({sessions, names:snap.names, active:snap.active, count:snap.count,
-      best:sessions[0] || {state:"idle"},history,viewer});
+      best:sessions[0] || {state:"idle"},history,calendar,viewer});
   }
   function tick() {
     for (const [viewer,ch] of Object.entries(channels)) {

@@ -10,7 +10,7 @@ process.env.CODEX_HOME = path.join(home,".codex");
 process.env.PULSE_NO_CHAIN = "1"; // never spawn PowerShell from the test run
 const core = require("../core/state");
 const {configure,hooks} = require("../setup");
-const {record,history} = require("../core/usage");
+const {record,history,calendar} = require("../core/usage");
 const {handle} = require("../hooks/update");
 const {createServer} = require("../server/serve");
 const line = obj => JSON.stringify(obj)+"\n";
@@ -98,6 +98,19 @@ test("approval waits are timed, counted and kept as daily numbers",()=>{
  assert.ok(after.waitMax>=90000);
  const stored=fs.readdirSync(path.join(process.env.PULSE_DIR,"usage.d")).map(f=>fs.readFileSync(path.join(process.env.PULSE_DIR,"usage.d",f),"utf8")).join("");
  assert.ok(!stored.includes("storefront")&&!stored.includes("waitcase"));
+});
+test("the calendar keeps 26 weeks of daily totals and drops older ones",()=>{
+ const at=n=>{const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()-n);return d};
+ const file=path.join(home,"calendar.jsonl"), line=(id,o)=>JSON.stringify(claude(id,o))+"\n";
+ const before=calendar().totals;
+ fs.writeFileSync(file,line("c1",88));record("claude","calcase",file,false,at(190));          // 100 tokens
+ fs.appendFileSync(file,line("c2",188));record("claude","calcase",file,false,at(100));        // 200
+ fs.appendFileSync(file,line("c3",288));record("claude","calcase",file,false,at(0));          // 300
+ const c=calendar(), added=c.totals.map((n,i)=>n-before[i]);
+ assert.equal(c.totals.length,182);assert.equal(c.end,history().at(-1).date);
+ assert.equal(added[181],300);assert.equal(added[81],200);
+ assert.equal(added.reduce((a,n)=>a+n),500);                              // the 190-day-old one is gone
+ assert.equal(history().length,7);                                        // the chart still shows a week
 });
 test("the process chain is read on start, once for older sessions, never in between",()=>{
  const ev={session_id:"chaincase",cwd:path.join(home,"storefront")};
