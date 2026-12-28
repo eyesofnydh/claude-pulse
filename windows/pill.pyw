@@ -41,9 +41,9 @@ PREFS_FILE = os.path.join(ROOT, "pill.json")
 def theme(light):
     global ACCENT, AMBER, OK, RED, PANEL, PANEL2, LINE, EDGE, TEXT, DIM, FAINT
     if light:
-        ACCENT, AMBER, OK, RED = "#08785c", "#985806", "#2c63b4", "#c0392b"
-        PANEL, PANEL2, LINE, EDGE = "#ffffff", "#e9eef2", "#d3dce4", "#9fadbb"
-        TEXT, DIM, FAINT = "#172129", "#405267", "#536377"
+        ACCENT, AMBER, OK, RED = "#00664b", "#854700", "#1f56a8", "#a82a1f"
+        PANEL, PANEL2, LINE, EDGE = "#f5f0e6", "#e9e1d2", "#dbd1be", "#b3a68f"   # warm ivory
+        TEXT, DIM, FAINT = "#231f1a", "#524a3f", "#655c50"
     else:
         ACCENT, AMBER, OK, RED = "#6fe8c3", "#ffc77e", "#83b8ff", "#ff8f8f"
         PANEL, PANEL2, LINE, EDGE = "#111317", "#22252c", "#343943", "#565d6b"   # near-black notch panel, lighter rim
@@ -93,9 +93,9 @@ def play_jingle():
 def festive_palette(light):
     global ACCENT, OK, RED, AMBER, PANEL, PANEL2, LINE, EDGE, TEXT, DIM, FAINT
     if light:
-        ACCENT, OK, RED, AMBER = "#0b7a4f", "#0b7a4f", "#c0392b", "#b06a06"
-        PANEL, PANEL2, LINE, EDGE = "#f3faf4", "#e0eee4", "#c4dccb", "#93b9a0"
-        TEXT, DIM, FAINT = "#14251b", "#3c5a47", "#577567"
+        ACCENT, OK, RED, AMBER = "#00664b", "#00664b", "#a82a1f", "#854700"
+        PANEL, PANEL2, LINE, EDGE = "#f5f0e6", "#e9e1d2", "#dbd1be", "#b3a68f"
+        TEXT, DIM, FAINT = "#231f1a", "#524a3f", "#655c50"
     else:
         ACCENT, OK, RED, AMBER = "#5de89b", "#5de89b", "#ff7a7a", "#ffc77e"
         PANEL, PANEL2, LINE, EDGE = "#101d16", "#1b3226", "#2f4a3a", "#4d7a62"
@@ -613,7 +613,7 @@ class Recorder:
 
 class Sprites:
     SS = 6                              # supersampling factor
-    KEEP = 500                          # finished images kept (animations loop, so most frames hit)
+    KEEP = 900                          # finished images kept (animations loop, so most frames hit)
 
     def __init__(self):
         self.cache = {}
@@ -658,10 +658,6 @@ class Sprites:
             elif kind == "arc":                         # Tk: degrees anticlockwise from 3 o'clock
                 o = wd / 2
                 d.arc((v[0] - o, v[1] - o, v[2] + o - 1, v[3] + o - 1), -(start + extent), -start, fill=outline, width=wd)
-                cx, cy, r = (v[0] + v[2]) / 2, (v[1] + v[3]) / 2, (v[2] - v[0]) / 2
-                for a in (start, start + extent):       # round ends
-                    ex, ey = cx + r * math.cos(math.radians(a)), cy - r * math.sin(math.radians(a))
-                    d.ellipse((ex - o, ey - o, ex + o - 1, ey + o - 1), fill=outline)
             else:
                 d.line(v, fill=fill, width=wd, joint="curve")
                 if cap == "round":
@@ -1672,8 +1668,8 @@ class Pill:
             c.create_oval(cx - r - S(3), cy - r - S(3), cx + r + S(3), cy + r + S(3),
                           tags="motion", outline=ring, width=max(1, S(1.4)))
         if st in BUSY:
-            c.create_oval(cx - r, cy - r, cx + r, cy + r, tags="motion", outline=LINE, width=w)
-            c.create_arc(cx - r, cy - r, cx + r, cy + r, start=-(int(time.monotonic() * 25.5) * 10) % 360, extent=110,
+            c.create_oval(cx - r, cy - r, cx + r, cy + r, tags="motion", outline=PANEL2 if r > S(5) else LINE, width=w)
+            c.create_arc(cx - r, cy - r, cx + r, cy + r, start=-(int(time.monotonic() * 85) * 3) % 360, extent=110,
                          style="arc", tags="motion", outline=ACCENT, width=w)
         elif st == "permission":
             p = 0.72 + 0.28 * (0.5 + 0.5 * math.sin(time.monotonic() * 3.2))
@@ -1867,15 +1863,12 @@ class Pill:
         elif st == "done":
             sparkle(cx + w * 0.75, ty - r * 0.1, max(2.0, r * 0.32), GOLD)   # gold reads on light + dark
 
-    def _draw_eq(self, *args):
-        self.smooth(self._eq_bars, *args)
-
-    def _eq_bars(self, x_r, cy, st):
+    def _draw_eq(self, x_r, cy, st):
         # A tiny activity equalizer, right-anchored at x_r, that fills the pill's blank tail and
         # reflects state: dancing bars while busy, an amber pulse on approval, a flat red on
         # failure, a little rising staircase when done, dim flat bars when idle. Tagged "motion".
         c, S = self.c, self.S
-        bars, bw, gap, maxh = 4, S(3), S(3), S(18)
+        bars, bw, gap, maxh = 4, max(2, S(2.6)), S(2.4), S(14)
         left = x_r - (bars * bw + (bars - 1) * gap)
         t = time.monotonic()
         if st in BUSY:
@@ -1899,8 +1892,7 @@ class Pill:
                 f = 0.22                            # idle: low flat bars
             h = max(S(2), maxh * f)
             bx = left + i * (bw + gap)
-            mid, half = bx + bw / 2, max(0.1, (h - bw) / 2)
-            c.create_line(mid, cy - half, mid, cy + half, fill=col, width=bw, capstyle="round", tags="motion")
+            c.create_rectangle(bx, cy - h / 2, bx + bw, cy + h / 2, fill=col, width=0, tags="motion")
 
     # -- festive layer: snow, string lights, a snowman and a santa hat ------------
     # Everything here is tagged "motion" so it rides the same fast per-frame redraw
@@ -1959,7 +1951,9 @@ class Pill:
             px = min(max(bx0 + fl["x"] * cw + math.sin(tnow * fl["w"] + fl["ph"]) * fl["amp"],
                          bx0 + fl["r"]), bx1 - fl["r"])
             py = byTop + fl["y"]
-            if py + fl["r"] > byBot - S(2):                     # keep it inside the panel's edge
+            corner = py > byBot - fx["rb"] and not bx0 + fx["rb"] < px < bx1 - fx["rb"]
+            if (corner or py + fl["r"] > byBot - S(2) or py - max(S(4), fl["vy"] * 0.05) < byTop + S(2)
+                    or not bx0 + S(4) < px < bx1 - S(4)):    # keep it inside the panel's edge
                 continue
             if nye:                                          # confetti: tumbling colour chips
                 spin = abs(math.sin(tnow * fl["w"] * 3 + fl["ph"]))
@@ -2002,7 +1996,7 @@ class Pill:
         x0, x1 = fx["bx0"] + S(12), fx["bx1"] - S(12)
         if x1 - x0 < S(20):
             return
-        y = fx["byTop"] + S(2)                               # hugs the top edge, clear of the text
+        y = fx["byTop"] + S(3)                               # hugs the top edge, clear of the text
         n = max(5, int((x1 - x0) / S(28)))
         pts = [(x0 + (i / n) * (x1 - x0), y + math.sin((i / n) * math.pi) * S(2)) for i in range(n + 1)]
         self.smooth(lambda: self.c.create_line(*[v for p in pts for v in p], fill=WIRE, width=max(1, S(1)), tags="motion"))
@@ -2026,7 +2020,8 @@ class Pill:
         if fx["expanded"]:
             return
         c, S = self.c, self.S
-        bx0, bx1, byBot, rb = fx["bx0"], fx["bx1"], fx["byBot"], fx["rb"]
+        e = 1.5                                         # stay inside the body, which is drawn 1 px in
+        bx0, bx1, byBot, rb = fx["bx0"] + e, fx["bx1"] - e, fx["byBot"] - e, fx["rb"] - e
         Wd = bx1 - bx0
         if Wd < S(34):
             return
@@ -2142,7 +2137,7 @@ class Pill:
                 bx0, bx1, byTop, byBot = 0, W, ear, ear + bodyH
                 self.easing = False
             else:
-                bodyW, rb = S(50), S(18)
+                bodyW, rb = S(54), S(18)
                 # Heights snap (no ease) on the first collapsed frame after the list, the sliver or
                 # the capsule, so opening/closing stays an instant snap; after that they ease.
                 side_rows, bodyH, bodyH_max, bodyH_fin = self.side_layout(slots, snap=not self.side_prev or peek)
@@ -2405,12 +2400,12 @@ class Pill:
                     tint = lerp_color(PANEL, AMBER, 0.16 + 0.12 * (0.5 + 0.5 * math.sin(time.monotonic() * 3.2)))
                 else:
                     tint = lerp_color(PANEL, RED, 0.16)
-                self.fill_poly(rr_flat(bx0 + S(4), y + S(1), bx1 - S(4), y + h - S(3), S(10)), tint)
+                self.fill_poly(rr_flat(bx0 + S(2), y + S(1), bx1 - S(2), y + h - S(1), S(13)), tint)
             if h >= S(24):                              # (a slot growing in shows its mascot once it fits)
                 icy = y + (S(17) if loud else S(16))
                 kind = mascot_kind(s)
                 if kind:
-                    fn, args = self.mascot_fn(kind), (cx - (S(5) if n > 1 else 0), icy, S(7.5), sst, festive, tint if sst in ATTENTION else None)
+                    fn, args = self.mascot_fn(kind), (cx - (S(5) if n > 1 else 0), icy, S(8), sst, festive, tint if sst in ATTENTION else None)
                     self._mascots.append((fn, args))
                     fn(*args)
                 else:
@@ -2422,10 +2417,10 @@ class Pill:
                              else words.get(sst, ("Idle", FAINT)))
                 if s.get("label") == "Interrupted":
                     word = "Stopped"
-                c.create_text(cx, y + S(36), text=word, fill=lerp_color(PANEL, col, fade), font=self.f_tiny)
+                c.create_text(cx, y + S(36), text=word, fill=lerp_color(tint, col, fade), font=self.f_tiny)
                 el = self.slot_elapsed(s)
                 if el and h >= S(52):
-                    c.create_text(cx, y + S(47), text=el, fill=lerp_color(PANEL, FAINT, fade), font=self.f_tiny)
+                    c.create_text(cx, y + S(47), text=el, fill=lerp_color(tint, DIM, fade), font=self.f_tiny)
             if n > 1 and h >= S(24):                    # several sessions for this agent
                 c.create_text(bx1 - S(3), y + (S(17) if loud else S(16)), text=f"×{n}", fill=DIM, font=self.f_tiny, anchor="e")
             if n:                                       # (the placeholder slot has no sessions to open)
