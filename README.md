@@ -128,21 +128,21 @@ An always-on-top panel that follows the busiest session. It uses only the Python
 | Floating | Release anywhere else | A rounded card |
 | Right side dock | Release near the right edge | A slim vertical panel flush with the edge |
 
-To dock on the side, release with the cursor within about 80 px of the right edge, or with the widget's right side within about 50 px of it. A green bar on the widget's right side lights up while you are in that zone. Drag the side panel away from the edge to undock it. **Reset** in the footer returns the widget to the top notch.
+To dock on the side, release with the cursor within about 80 px of the right edge, or with the widget's right side within about 50 px of it. A green bar on the widget's right side lights up while you are in that zone. Drag the side panel away from the edge to undock it. **Reset position** in settings returns the widget to the top notch.
 
 **Side dock.** One slot per agent, always in the order Claude Code, Codex, Gemini CLI, each shown only when that agent has a session. A slot shows the state word and elapsed time only while it needs a look: thinking, working, waiting for approval, failed, or finished in the last 30 seconds. Calm slots shrink to just the mascot. Only the slot that is waiting for approval glows amber, and a failed one glows red. The panel itself stays neutral, so you can see which agent needs you. A small number marks an agent with several sessions.
 
 Hover a slot for a card showing that agent's projects, states, timings and current tasks. Click a slot to list only that agent's sessions. **All sessions ›** in that list, or a right-click anywhere on the panel, opens the full list and settings. Both ends of the panel melt into the screen edge with a long S-curve. Slots grow and shrink smoothly as agents change state.
 
-**Peek.** When nothing has needed a look for 20 seconds, the side panel tucks away into a thin sliver at the screen edge. It comes back when any agent needs a look, when you move the mouse to the edge beside it, or when you hover or click the sliver. Turn it off with the Peek toggle in the footer.
+**Peek.** When nothing has needed a look for 20 seconds, the side panel tucks away into a thin sliver at the screen edge. It comes back when any agent needs a look, when you move the mouse to the edge beside it, or when you hover or click the sliver. Turn it off with "Tuck the side bar away when idle" in settings.
 
-**Done toasts.** When a task finishes, a small card shows the agent, project and turn length for 4 seconds. On the side dock it appears beside that agent's slot, otherwise below the widget. Click it to dismiss. Several finishes within 4 seconds combine into one card. Turn toasts off in the footer.
+**Done toasts.** When a task finishes, a small card shows the agent, project and turn length for 4 seconds. On the side dock it appears beside that agent's slot, otherwise below the widget. Click it to dismiss. Several finishes within 4 seconds combine into one card. Turn them off with "Card when a task finishes" in settings.
 
 **Jump to an agent.** Open the list and click a session to bring its window to the front: Windows Terminal, VS Code, a console window or the Claude app. The list closes after the jump. One editor process can own several windows, so Watchwick prefers the window whose title contains the project name. The hook records the agent's parent processes when a session starts. A session that started before this version is recorded at its next Stop. Until then, the footer reports that its window is not known yet.
 
 **Approval waits.** An open approval shows how long it has waited, in the notch, side dock, hover card and list. With no icon under the cursor, the footer shows the time agents waited on you today and how many approvals there were.
 
-**Notifications.** Turn on the bell in the footer to get a Windows notification when an approval has waited 30 seconds, or a session looks stuck, and that agent's window is not in front. Several approvals due together share one notification. Click it to jump to the agent's window. Do not disturb and the hotkey hide pause notifications. The completion sound setting also controls the notification sound. A temporary tray icon carries the notification and is removed when it closes.
+**Notifications.** Turn on "Notify me when an approval waits 30s" in settings to get a Windows notification when an approval has waited 30 seconds, or a session looks stuck, and that agent's window is not in front. Several approvals due together share one notification. Click it to jump to the agent's window. Do not disturb and the hotkey hide pause notifications. The completion sound setting also controls the notification sound. A temporary tray icon carries the notification and is removed when it closes.
 
 **Top notch.** Besides the focused session, small mascots on the right show other agents that are working, waiting or failed.
 
@@ -158,18 +158,12 @@ All three blink and wear a Santa hat in festive mode.
 
 **Smooth edges.** Every rounded shape (the widget, the hover card and the toast) has anti-aliased edges and a soft shadow, drawn with Pillow (`pip install pillow`). Without Pillow the widget still works, with rougher edges and no shadow.
 
-**Footer and shortcuts.** Click to expand (hovering does not open it). The footer is a row of icons. Hover one to see its name and state, for example "Sound: off". Icons that are on are drawn in the accent colour. The icons, from left to right:
-- auto-hide when idle
-- do not disturb
-- completion sound
-- light or dark theme
-- hide task descriptions
-- festive decorations: snow, string lights, Santa hats and a snowman, on automatically in December
-- peek (on by default)
-- done toasts (on by default)
-- notifications when an approval waits 30 seconds (bell, off by default)
-- reset position
-- quit
+**Footer and settings.** Click to expand (hovering does not open it). The footer has four icons: completion sound, hide task names, settings (the gear) and quit. Hover one to see its name and state, for example "Sound: off". The gear opens a settings page with a switch for each option. Click **‹ Settings** to go back to the list.
+
+- **Look:** light theme; festive decorations (snow, string lights, Santa hats and a snowman, on automatically in December); reduce motion, which stops the looping animations and uses much less CPU
+- **Alerts:** sound when a task finishes; a card when a task finishes (on by default); a notification when an approval waits 30 seconds (off by default)
+- **Behaviour:** hide task names; hide the pill when idle; tuck the side bar away when idle (on by default); do not disturb; start with Windows; check GitHub daily for updates (off by default)
+- **Reset position** at the bottom returns the widget to the top of the screen
 
 The icons use the Windows icon font (Segoe Fluent Icons or Segoe MDL2 Assets). Without it the footer falls back to text buttons.
 
@@ -300,7 +294,7 @@ The default data folder is `~/.claude/pulse`. Set `PULSE_DIR` consistently for t
 - `usage.d` stores hashed per-session counters and transcript read positions, plus approval waits per day as numbers only: total time, count and longest wait. The chart shows the most recent seven local calendar days. Old files for closed sessions can remain on disk. Remove this directory with agents closed to reset usage history.
 - `light.json` holds your busylight targets, phone alert destinations and any access tokens they need. `light.lock` marks the running watcher.
 - `phone.json` lists paired phones: a random id, a hash of each phone's key and when it was added and last seen. Delete it to sign every phone out.
-- `pill.json` contains Windows widget preferences: position (`cx`, `top`), side dock (`dock`, `cy`, `mx`), theme and footer toggles. Delete it to reset the widget. Browser preferences use local storage.
+- `pill.json` contains Windows widget preferences: position (`cx`, `top`), side dock (`dock`, `cy`, `mx`), theme and settings. Delete it to reset the widget. Browser preferences use local storage.
 
 The web server listens on 127.0.0.1, and also on your home-network address only when started with `--phone`. Its session feed omits full directories and transcript paths. Local programs can still read the feed. Hiding task descriptions only changes the display. Use demo mode when sharing publicly.
 

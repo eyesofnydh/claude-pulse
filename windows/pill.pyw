@@ -1403,6 +1403,8 @@ class Pill:
         self.geom = None
         self.hits = []
         self.foot_btns = []            # footer icons: (x0, y0, x1, y1, glyph, colour, hover label)
+        self.settings = False          # the open panel shows the settings page instead of the list
+        self.autostart = False         # "Start with Windows", read when that page opens
         self.row_hover = None          # index into row_rects under the cursor, or None
         self.foot_hover = None         # index into foot_btns under the cursor, or None
         self.foot_label = None         # (x, y, max width) of the footer's hover-label spot
@@ -1580,9 +1582,13 @@ class Pill:
         except Exception:
             return False
 
+    def clock(self):
+        # what every looping animation is timed by; "Reduce motion" stops it on a calm pose
+        return 1.3 if self.pref("calm") else time.monotonic()
+
     def pop_progress(self, sid):
         pt = self.pop.get(sid)
-        if not pt:
+        if not pt or self.pref("calm"):
             return 0.0
         e = time.monotonic() - pt
         if e >= 0.6:
@@ -1669,10 +1675,10 @@ class Pill:
                           tags="motion", outline=ring, width=max(1, S(1.4)))
         if st in BUSY:
             c.create_oval(cx - r, cy - r, cx + r, cy + r, tags="motion", outline=PANEL2 if r > S(5) else LINE, width=w)
-            c.create_arc(cx - r, cy - r, cx + r, cy + r, start=-(int(time.monotonic() * 85) * 3) % 360, extent=110,
+            c.create_arc(cx - r, cy - r, cx + r, cy + r, start=-(int(self.clock() * 85) * 3) % 360, extent=110,
                          style="arc", tags="motion", outline=ACCENT, width=w)
         elif st == "permission":
-            p = 0.72 + 0.28 * (0.5 + 0.5 * math.sin(time.monotonic() * 3.2))
+            p = 0.72 + 0.28 * (0.5 + 0.5 * math.sin(self.clock() * 3.2))
             rr = r * p
             c.create_oval(cx - r, cy - r, cx + r, cy + r, tags="motion", outline=AMBER, width=1)
             c.create_oval(cx - rr * 0.7, cy - rr * 0.7, cx + rr * 0.7, cy + rr * 0.7, tags="motion", fill=AMBER, width=0)
@@ -1703,7 +1709,7 @@ class Pill:
         cyc = cy - r * 0.18                                 # lift so the legs don't drag the mass down
         bw, bh = r * 1.2, r * 0.82
         t = max(1.0, r * 0.3)                               # limb thickness
-        tn = time.monotonic()
+        tn = self.clock()
         if glow:                                            # warm halo behind the focal mascot
             self._halo(cx, cy, r, "#ff9a5a", glow)
         c.create_rectangle(cx - bw - t * 1.2, cyc - r * 0.2, cx - bw + 1, cyc - r * 0.2 + t, fill=clay, width=0, tags="motion")  # left arm
@@ -1734,7 +1740,7 @@ class Pill:
     def _halo(self, cx, cy, r, color, behind):
         # soft pulsing glow behind the focal mascot: thin rings, brighter inward,
         # starting from the colour already behind it
-        pulse = round((0.5 + 0.5 * math.sin(time.monotonic() * 2.4)) * 8) / 8
+        pulse = round((0.5 + 0.5 * math.sin(self.clock() * 2.4)) * 8) / 8
         for i in range(12):
             gr = r * (1.75 - 0.09 * i) * (0.94 + 0.06 * pulse)
             self.c.create_oval(cx - gr, cy - gr, cx + gr, cy + gr,
@@ -1757,7 +1763,7 @@ class Pill:
         # antenna whose tip lights up while it works. Blocky like Clawd so the two read as a pair.
         c, S = self.c, self.S
         case, screen, ink = "#4a7dff", "#0d1424", "#e8f0ff"
-        tn = time.monotonic()
+        tn = self.clock()
         if glow:                                            # cool halo behind the focal mascot
             self._halo(cx, cy, r, "#6f9bff", glow)
         bw, bh = r * 1.15, r * 0.82                         # case half-width / half-height
@@ -1822,7 +1828,7 @@ class Pill:
         # crown while it works. Same blocky family as Clawd and Cody.
         c, S = self.c, self.S
         body, crown, shade, dark = "#8b6cf0", "#c4b3ff", "#6a4fd1", "#141414"
-        tn = time.monotonic()
+        tn = self.clock()
         if glow:                                            # violet halo behind the focal mascot
             self._halo(cx, cy, r, "#a98bff", glow)
         w = r * 1.2                                         # half-width at the girdle
@@ -1870,7 +1876,7 @@ class Pill:
         c, S = self.c, self.S
         bars, bw, gap, maxh = 4, max(2, S(2.6)), S(2.4), S(14)
         left = x_r - (bars * bw + (bars - 1) * gap)
-        t = time.monotonic()
+        t = self.clock()
         if st in BUSY:
             col, base, speed = prov_color(self.snap["best"]), 0.28, 6.0
         elif st == "permission":
@@ -1922,7 +1928,7 @@ class Pill:
 
     def _festive_back(self):
         if self.fx:
-            self._draw_lights(self.fx, time.monotonic())
+            self._draw_lights(self.fx, self.clock())
 
     def _festive_front(self):
         fx = self.fx
@@ -1931,7 +1937,7 @@ class Pill:
         c, S = self.c, self.S
         bx0, bx1, byTop, byBot = fx["bx0"], fx["bx1"], fx["byTop"], fx["byBot"]
         cw, ch = bx1 - bx0, byBot - byTop                    # snow lives INSIDE the capsule only
-        tnow = time.monotonic()
+        tnow = self.clock()
         lt = time.localtime()
         nye = (lt.tm_mon == 12 and lt.tm_mday == 31) or (lt.tm_mon == 1 and lt.tm_mday == 1)
         if not self.flakes or getattr(self, "_snow_wh", None) != (cw, ch):
@@ -1967,7 +1973,7 @@ class Pill:
                 c.create_line(px, py - tlen, px, py, fill=trailc, width=max(1, r * 0.6), tags=tags)
                 self.smooth(lambda: self.c.create_oval(px - r, py - r, px + r, py + r, fill=lerp_color(PANEL, fl["col"], 0.5), width=0, tags=tags))
         c.tag_raise("flake", "body")                         # snow falls behind the text, never across it
-        if nye:
+        if nye and not self.pref("calm"):
             self._draw_bursts(fx, tnow)
 
     def _draw_bursts(self, fx, t):
@@ -2115,10 +2121,25 @@ class Pill:
         rows_all = self.snap["visible"]
         if agent_view:
             rows_all = [s for s in rows_all if s.get("provider", "claude") == agent_view]
+        page = self.settings and expanded
+        if page:
+            EW = min(max_width, S(400))
         limit = max(1, (bottom - top - CH - head_h - foot_h - S(30)) // row_h)
-        self.offset = max(0, min(self.offset, max(0, len(rows_all) - limit)))
-        rows = rows_all[self.offset:self.offset + limit]
-        EH = head_h + max(1, len(rows)) * row_h + foot_h + S(6)
+        if page:
+            rows_all = self.settings_items()
+            room = bottom - top - 2 * S(14) - head_h - foot_h - S(6)
+            most = len(rows_all)                       # furthest scroll that still fills the page
+            while most and sum(S(it[0]) for it in rows_all[most - 1:]) <= room:
+                most -= 1
+            self.offset = max(0, min(self.offset, most))
+            rows = rows_all[self.offset:]
+            while len(rows) > 1 and sum(S(it[0]) for it in rows) > room:
+                rows.pop()
+            EH = head_h + sum(S(it[0]) for it in rows) + foot_h + S(6)
+        else:
+            self.offset = max(0, min(self.offset, max(0, len(rows_all) - limit)))
+            rows = rows_all[self.offset:self.offset + limit]
+            EH = head_h + max(1, len(rows)) * row_h + foot_h + S(6)
 
         slots = self.side_slots() if side_dock else []
         ear = S(12)                                      # concave ear size (side dock)
@@ -2140,7 +2161,7 @@ class Pill:
                 bodyW, rb = S(54), S(18)
                 # Heights snap (no ease) on the first collapsed frame after the list, the sliver or
                 # the capsule, so opening/closing stays an instant snap; after that they ease.
-                side_rows, bodyH, bodyH_max, bodyH_fin = self.side_layout(slots, snap=not self.side_prev or peek)
+                side_rows, bodyH, bodyH_max, bodyH_fin = self.side_layout(slots, snap=not self.side_prev or peek or self.pref("calm"))
                 # Each end melts into the edge with a long S-curve (edge_wave_flat) reaching `tail`
                 # beyond the body, so the window is just the panel: nothing hangs below it.
                 tail, gl, bump = S(34), 0, 0
@@ -2192,7 +2213,7 @@ class Pill:
         # A permission in focus → bypass the layout cache so the amber glow keeps pulsing.
         pops = any(self.pop_progress(s.get("sessionId")) > 0 for s in self.snap["visible"]) or st == "permission"
         layout = (geom, st, word, detail, expanded, self.offset, repr(self.prefs), docked, self.dock_hint,
-                  agent_view, tuple(s.get("sessionId") for s in rows),
+                  agent_view, page, self.autostart, () if page else tuple(s.get("sessionId") for s in rows),
                   self.snap["t"] if (expanded or side_dock) else 0,   # side slots show elapsed time
                   self.snap["count"], self.snap["active"],
                   # the notch's mini mascots carry their agent's state in their cached args
@@ -2251,7 +2272,7 @@ class Pill:
             body = PANEL
             edge = EDGE
         elif st == "permission":
-            body = lerp_color(PANEL, AMBER, 0.14 + 0.12 * (0.5 + 0.5 * math.sin(time.monotonic() * 3.2)))
+            body = lerp_color(PANEL, AMBER, 0.14 + 0.12 * (0.5 + 0.5 * math.sin(self.clock() * 3.2)))
         elif st in FAIL:
             body = lerp_color(PANEL, RED, 0.16)
         else:
@@ -2263,7 +2284,9 @@ class Pill:
 
         if fest_layer:
             self._festive_back()              # lights behind everything
-        if expanded:
+        if page:
+            self._draw_settings(bx0, bx1, byTop, byBot, head_h, foot_h, rows)
+        elif expanded:
             self._draw_expanded(bx0, bx1, byTop, byBot, head_h, foot_h, row_h, rows,
                                 agent_view=agent_view)
         elif side_dock:
@@ -2397,7 +2420,7 @@ class Pill:
             tint = PANEL
             if (sst == "permission" or sst in FAIL) and h > S(16):
                 if sst == "permission":
-                    tint = lerp_color(PANEL, AMBER, 0.16 + 0.12 * (0.5 + 0.5 * math.sin(time.monotonic() * 3.2)))
+                    tint = lerp_color(PANEL, AMBER, 0.16 + 0.12 * (0.5 + 0.5 * math.sin(self.clock() * 3.2)))
                 else:
                     tint = lerp_color(PANEL, RED, 0.16)
                 self.fill_poly(rr_flat(bx0 + S(2), y + S(1), bx1 - S(2), y + h - S(1), S(13)), tint)
@@ -2541,7 +2564,7 @@ class Pill:
             sst = s.get("state", "idle")
             if sst == "permission" or sst in FAIL:           # light up just the row that needs you
                 if sst == "permission":
-                    tint = lerp_color(PANEL, AMBER, 0.14 + 0.10 * (0.5 + 0.5 * math.sin(time.monotonic() * 3.2)))
+                    tint = lerp_color(PANEL, AMBER, 0.14 + 0.10 * (0.5 + 0.5 * math.sin(self.clock() * 3.2)))
                 else:
                     tint = lerp_color(PANEL, RED, 0.14)
                 self.fill_poly(rr_flat(bx0 + S(6), y0 + i * row_h + S(3), bx1 - S(6), y0 + (i + 1) * row_h - S(3), S(8)), tint)
@@ -2600,69 +2623,98 @@ class Pill:
         fy = byBot - foot_h / 2 - S(2)
         c.create_line(bx0 + S(12), byBot - foot_h - S(2), bx1 - S(12), byBot - foot_h - S(2), fill=LINE)
         on = self.pref
-        reset = lambda: (self.reset_position(), self.render())
         if self.f_icon:
-            self._draw_footer_icons(bx0, bx1, fy, reset)
+            self._draw_footer_icons(bx0, bx1, fy)
             return
-        # No icon font on this system: the old row of text buttons.
-        actions = [
-            ("Auto-hide " + ("on" if on("autohide") else "off"), lambda: self.option("autohide")),
-            ("DND " + ("on" if on("dnd") else "off"), lambda: self.option("dnd")),
-            ("Sound " + ("on" if on("sound") else "off"), lambda: self.option("sound")),
-            ("Light" if not on("light") else "Dark", lambda: self.option("light")),
-            ("Show tasks" if on("privacy") else "Hide tasks", lambda: self.option("privacy")),
-            ("Festive on" if on("festive") else "Festive off", lambda: self.option("festive")),
-            ("Peek on" if on("peek") else "Peek off", lambda: self.option("peek")),
-            ("Toasts on" if on("toasts") else "Toasts off", lambda: self.option("toasts")),
-            ("Notify on" if on("notify") else "Notify off", lambda: self.option("notify")),
-            ("Updates on" if on("updates") else "Updates off", lambda: self.option("updates")),
-            ("Reset", reset),
-            ("Quit", self.root.destroy),
-        ]
-        # Ten labels no longer fit at the old spacing: shrink the gaps to fit the panel, and drop
-        # to the tiny font if even tight gaps would push Reset/Quit past the edge.
-        avail = (bx1 - S(14)) - (bx0 + S(14))
-        font = self.f_row
-        if sum(font.measure(t) for t, _ in actions) + S(10) * (len(actions) - 1) > avail:
-            font = self.f_tiny
-        total = sum(font.measure(t) for t, _ in actions)
-        step = max(S(8), min(S(19), (avail - total) / (len(actions) - 1)))
-        ax = bx0 + S(14)
-        for text, cb in actions:
-            tw = font.measure(text)
-            c.create_text(ax, fy, text=text, anchor="w", fill=DIM, font=font)
+        # No icon font on this system: the same four as text buttons.
+        ax = bx0 + S(16)
+        for text, cb in (("Sound " + ("on" if on("sound") else "off"), lambda: self.option("sound")),
+                         ("Show tasks" if on("privacy") else "Hide tasks", lambda: self.option("privacy")),
+                         ("Settings", self.open_settings), ("Quit", self.root.destroy)):
+            tw = self.f_row.measure(text)
+            c.create_text(ax, fy, text=text, anchor="w", fill=DIM, font=self.f_row)
             self.hits.append((ax - S(4), fy - S(11), ax + tw + S(4), fy + S(11), cb))
-            ax += tw + step
+            ax += tw + S(22)
 
-    # -- footer settings as compact icons, right-aligned; the free space on the left shows the
+    # -- settings page: (height, label, on?, callback) per row; a heading has no callback
+    def settings_items(self):
+        on = self.pref
+
+        def opt(label, key):
+            return 34, label, on(key), lambda: self.option(key)
+        return [
+            (30, "LOOK", None, None),
+            opt("Light theme", "light"),
+            opt("Festive decorations", "festive"),
+            opt("Reduce motion", "calm"),
+            (30, "ALERTS", None, None),
+            opt("Sound when a task finishes", "sound"),
+            opt("Card when a task finishes", "toasts"),
+            opt("Notify me when an approval waits 30s", "notify"),
+            (30, "BEHAVIOUR", None, None),
+            opt("Hide task names", "privacy"),
+            opt("Hide the pill when idle", "autohide"),
+            opt("Tuck the side bar away when idle", "peek"),
+            opt("Do not disturb  (Ctrl+Alt+P to return)", "dnd"),
+            (34, "Start with Windows", self.autostart, self.toggle_autostart),
+            opt("Check GitHub daily for updates", "updates"),
+        ]
+
+    def _switch(self, x1, cy, on):
+        c, S = self.c, self.S
+        w, h = S(34), S(20)
+        c.create_polygon(rr_flat(x1 - w, cy - h / 2, x1, cy + h / 2, h / 2), outline="", width=0,
+                         fill=ACCENT if on else EDGE)
+        kx, k = (x1 - h / 2 if on else x1 - w + h / 2), h / 2 - S(2.5)
+        c.create_oval(kx - k, cy - k, kx + k, cy + k, fill=PANEL if on else "#ffffff", width=0)
+
+    def _draw_settings(self, bx0, bx1, byTop, byBot, head_h, foot_h, rows):
+        S, c = self.S, self.c
+        self.row_rects = []
+        hy = byTop + head_h / 2
+        self._overlay.append((bx0 + S(16), hy, "‹  Settings", TEXT, self.f_rowb, "w"))
+        self.hits.append((bx0 + S(6), hy - S(14), bx0 + S(30) + self.f_rowb.measure("‹  Settings"), hy + S(14), self.open_all))
+        c.create_line(bx0 + S(12), byTop + head_h, bx1 - S(12), byTop + head_h, fill=LINE)
+        y = byTop + head_h
+        for h, label, on, cb in rows:
+            h = S(h)
+            if cb is None:
+                c.create_text(bx0 + S(16), y + h - S(10), text=label, anchor="w", fill=FAINT, font=self.f_tiny)
+            else:
+                box = (bx0 + S(6), y, bx1 - S(6), y + h)
+                self.row_rects.append(box)
+                self.hits.append(box + (cb,))
+                c.create_text(bx0 + S(16), y + h / 2, text=label, anchor="w", fill=TEXT, font=self.f_row)
+                self.smooth(self._switch, bx1 - S(16), y + h / 2, on)
+            y += h
+        self.hits.append((bx0, byTop + head_h, bx1, y, lambda: None))   # a near miss doesn't close the page
+        self._draw_row_hover()
+        fy = byBot - foot_h / 2 - S(2)
+        c.create_line(bx0 + S(12), byBot - foot_h - S(2), bx1 - S(12), byBot - foot_h - S(2), fill=LINE)
+        c.create_text(bx0 + S(16), fy, text="Reset position", anchor="w", fill=ACCENT, font=self.f_row)
+        self.hits.append((bx0 + S(8), fy - S(13), bx0 + S(24) + self.f_row.measure("Reset position"), fy + S(13),
+                          lambda: (self.reset_position(), self.render())))
+        c.create_text(bx1 - S(16), fy, text=f"Watchwick {VERSION}", anchor="e", fill=FAINT, font=self.f_row)
+
+    # -- footer: the few things worth one click (the rest is on the settings page), right-aligned; the free space on the left shows the
     #    label of the icon under the cursor (see _draw_foot_hover), so nothing has to be guessed
-    def _draw_footer_icons(self, bx0, bx1, fy, reset):
+    def _draw_footer_icons(self, bx0, bx1, fy):
         S, c, on = self.S, self.c, self.pref
-        light = on("light")
-        # (glyph, on?, hover label, callback). on? is None for actions / the theme switch,
-        # which have no on/off state and are drawn neutral. Glyphs were picked by rendering
-        # them from both Segoe Fluent Icons and Segoe MDL2 Assets (same codepoints in each).
+        # (glyph, on?, hover label, callback). on? is None for actions, which have no
+        # on/off state and are drawn neutral. Glyphs were picked by rendering them from both Segoe Fluent Icons and Segoe MDL2 Assets (same codepoints in each).
         def tog(key, name, g_on, g_off=None):
             v = on(key)
             return (g_on if v or g_off is None else g_off, v,
                     f"{name}: {'on' if v else 'off'}", lambda: self.option(key))
         toggles = [
-            tog("autohide", "Auto-hide", ""),               # eye
-            tog("dnd", "Do not disturb", ""),               # crescent moon
             tog("sound", "Sound", "", ""),            # speaker with waves / speaker muted
-            ("", None, f"Theme: {'light' if light else 'dark'}", lambda: self.option("light")),  # half-filled sun
             tog("privacy", "Hide tasks", "\uE72E", "\uE785"),               # padlock / open padlock
-            tog("festive", "Festive", "", ""),        # filled star / outline star
-            tog("peek", "Peek", ""),                        # side pane with an arrow
-            tog("toasts", "Toasts", ""),                    # speech bubble
-            tog("notify", "Approval alerts (30s)", "\uEA8F", "\uE7ED"),   # bell / bell off
-            tog("updates", "Daily GitHub update check", "\uE896"),   # download
         ]
         actions = [
-            ("", None, "Reset position", reset),            # circular refresh arrow
+            ("\uE713", None, "Settings", self.open_settings),   # gear
             ("", None, "Quit", self.root.destroy),          # power symbol
         ]
-        bw, gap = S(28), S(12)                                    # click target per icon; gap before Reset/Quit
+        bw, gap = S(28), S(12)                                    # click target per icon; gap before Settings/Quit
         x = bx1 - S(10) - bw * len(actions)
         sep = x - gap / 2
         x0_t = x - gap - bw * len(toggles)
@@ -2734,10 +2786,19 @@ class Pill:
     def open_all(self):
         self.hide_tip()
         self.filter_provider = None
+        self.settings = False
+        self.offset = 0
+        self.row_hover = self.foot_hover = None
         if self.expanded:
             self.render()                  # already open (e.g. "All sessions" from an agent view)
         else:
             self.set_expand(True, pin=True)
+
+    def open_settings(self):
+        self.settings, self.offset = True, 0
+        self.row_hover = self.foot_hover = None
+        self.autostart = autostart_get()
+        self.render()
 
     # -- expansion animation
     def set_expand(self, want, pin=None):
@@ -2747,6 +2808,7 @@ class Pill:
         self.foot_hover = self.row_hover = None    # stale hover from the last time it was open
         if not want:
             self.filter_provider = None
+            self.settings = False
         if want:
             self.offset = 0
         if not self.anim_running:
@@ -2842,11 +2904,13 @@ class Pill:
         pops = any(self.pop_progress(s.get("sessionId")) > 0 for s in self.snap["visible"])
         # Work that needs a fast, smooth frame: a completion pop, an open/close, a side ease, or
         # any active agent anywhere (focused, a notch mini, a side slot or a list row).
-        active_anim = pops or self.anim_running or self.easing or any(
-            s.get("state") in ATTENTION for s in self.snap["visible"])
+        # With "Reduce motion" on nothing loops, so it only redraws when something has changed.
+        calm = self.pref("calm")
+        active_anim = pops or self.anim_running or self.easing or (not calm and any(
+            s.get("state") in ATTENTION for s in self.snap["visible"]))
         # Festive decoration animates on its own, but when it is the ONLY thing moving (idle, nothing
         # waiting) it ticks at ~15 fps instead of 30 so an all-December widget isn't a constant drain.
-        festive_anim = bool(self.prefs.get("festive"))
+        festive_anim = bool(self.prefs.get("festive")) and not calm
         animating = active_anim or festive_anim
         if not self.hidden and (changed or animating) and not self.anim_running:
             self.render()                          # (render may start a side height ease → self.easing)
@@ -3446,6 +3510,9 @@ class Pill:
             autostart_set(not autostart_get())
         except OSError:
             self.flash("Couldn't change Start with Windows")
+        self.autostart = autostart_get()
+        if self.settings:
+            self.render()
 
     def flash(self, text, sec=6):
         # A problem from the tray menu: a notification (the widget may be collapsed or hidden),
