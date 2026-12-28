@@ -50,6 +50,18 @@ function addresses(ifaces = os.networkInterfaces()) {
   return out.sort((a, b) => a.rank - b.rank).map(a => a.address);
 }
 
+// A private, home-network IPv4 the phone view is allowed to bind to: RFC-1918 (192.168/16,
+// 10/8, 172.16-31/12), plus Tailscale/CGNAT (100.64/10, an authenticated tailnet). Anything
+// else is a public address, and serving the dashboard there would expose it to the internet,
+// so --host refuses it (see serve.js). addresses() already auto-picks only these ranges.
+function isLanAddress(addr) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(addr || ""));
+  if (!m || m.slice(1).some(n => Number(n) > 255)) return false;
+  const p = Number(m[1]), q = Number(m[2]);
+  return (p === 192 && q === 168) || p === 10 || (p === 172 && q >= 16 && q < 32)
+    || (p === 100 && q >= 64 && q < 128);
+}
+
 const isLoopback = addr => ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(addr);
 
 function cookies(header = "") {
@@ -164,4 +176,4 @@ function phoneState(s) {
   return { ...s, name: "", label: s.label === "Interrupted" ? s.label : "" };
 }
 
-module.exports = { Phone, phoneState, addresses, isLoopback, cookies, COOKIE, FILE, PAIR_TTL_MS };
+module.exports = { Phone, phoneState, addresses, isLanAddress, isLoopback, cookies, COOKIE, FILE, PAIR_TTL_MS };

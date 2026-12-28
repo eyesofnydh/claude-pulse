@@ -19,7 +19,7 @@ BUILD, DIST = os.path.join(ROOT, "build"), os.path.join(ROOT, "dist")
 APP = os.path.join(DIST, "Watchwick")
 # What the app runs besides its own programs (the hooks, dashboard, light/alerts watcher).
 JS_DIRS = ["core", "hooks", "server", "web", "light"]
-JS_FILES = ["setup.js", "package.json", "README.md"]
+JS_FILES = ["setup.js", "package.json", "README.md", "LICENSE"]
 
 
 def step(text):

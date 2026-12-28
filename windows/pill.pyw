@@ -667,34 +667,12 @@ def work_area_at(x, y):
 
 
 # ---- drawing helpers ------------------------------------------------------------
-def rrect(c, x0, y0, x1, y1, r, fill):
-    r = max(0, min(r, (x1 - x0) / 2, (y1 - y0) / 2))
-    c.create_rectangle(x0 + r, y0, x1 - r, y1, fill=fill, width=0)
-    c.create_rectangle(x0, y0 + r, x1, y1 - r, fill=fill, width=0)
-    for ox, oy in ((x0, y0), (x1 - 2 * r, y0), (x0, y1 - 2 * r), (x1 - 2 * r, y1 - 2 * r)):
-        c.create_oval(ox, oy, ox + 2 * r, oy + 2 * r, fill=fill, width=0)
-
-
-def framed(c, x0, y0, x1, y1, r, fill, border, bw):
-    rrect(c, x0, y0, x1, y1, r, border)
-    rrect(c, x0 + bw, y0 + bw, x1 - bw, y1 - bw, r - bw, fill)
-
-
 def fit(text, font, maxw):
     if font.measure(text) <= maxw:
         return text
     while text and font.measure(text + "…") > maxw:
         text = text[:-1]
     return text + "…"
-
-
-def rbottom(c, x0, y0, x1, y1, r, fill):
-    # rectangle with SQUARE top corners and ROUNDED bottom corners (the hanging-notch body)
-    r = max(0, min(r, (x1 - x0) / 2, (y1 - y0) / 2))
-    c.create_rectangle(x0, y0, x1, y1 - r, fill=fill, width=0)
-    c.create_rectangle(x0 + r, y1 - r, x1 - r, y1, fill=fill, width=0)
-    c.create_oval(x0, y1 - 2 * r, x0 + 2 * r, y1, fill=fill, width=0)
-    c.create_oval(x1 - 2 * r, y1 - 2 * r, x1, y1, fill=fill, width=0)
 
 
 def rr_points(x0, y0, x1, y1, r, per_corner=10):
@@ -949,7 +927,7 @@ user32.DestroyWindow.argtypes = [wintypes.HWND]
 NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETVERSION = 0, 1, 2, 4
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 0x1, 0x2, 0x4, 0x10
 NIIF_INFO, NIIF_NOSOUND = 0x1, 0x10
-NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK = 0x403, 0x404, 0x405
+NIN_BALLOONUSERCLICK = 0x405
 HWND_MESSAGE = -3
 IDI_APPLICATION = 32512
 
@@ -1052,7 +1030,7 @@ user32.FindWindowExW.restype = wintypes.HWND
 user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
 MF_STRING, MF_SEPARATOR, MF_CHECKED, MF_GRAYED = 0x0, 0x800, 0x8, 0x1
 TPM_RIGHTBUTTON, TPM_RETURNCMD, TPM_NONOTIFY = 0x2, 0x100, 0x80
-WM_CONTEXTMENU, WM_LBUTTONUP, NIN_SELECT, NIN_KEYSELECT = 0x7B, 0x202, 0x400, 0x401
+WM_CONTEXTMENU, NIN_SELECT, NIN_KEYSELECT = 0x7B, 0x400, 0x401
 IMAGE_ICON, LR_LOADFROMFILE = 1, 0x10
 
 
@@ -1180,6 +1158,51 @@ ICON_FILE = os.path.join(APP_DIR, "windows", "watchwick.ico")
 DASHBOARD_PORT = 7878
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
+# ---- opt-in update check -----------------------------------------------------
+# Off by default (see DEFAULT_ON). When the user turns on "Update check", the widget asks
+# GitHub once a day whether a newer release exists and, if so, shows a tray popup + footer
+# note linking to the download. It is the app's ONLY outbound request: one plain HTTPS GET
+# to GitHub, a generic User-Agent, never the user's name/email, and nothing about their work.
+UPDATE_REPO = "eyesofnydh/claude-pulse"
+
+
+def app_version():
+    try:
+        with open(os.path.join(APP_DIR, "package.json"), encoding="utf-8") as f:
+            return str(json.load(f).get("version") or "0.0.0")
+    except (OSError, ValueError, AttributeError):
+        return "0.0.0"
+
+
+VERSION = app_version()
+
+
+def _ver_parts(v):
+    return [int(x) if x.isdigit() else 0 for x in str(v).replace("-", ".").replace("+", ".").split(".")]
+
+
+def _newer(a, b):
+    pa, pb = _ver_parts(a), _ver_parts(b)
+    n = max(len(pa), len(pb))
+    return pa + [0] * (n - len(pa)) > pb + [0] * (n - len(pb))
+
+
+def latest_release():
+    # Returns (tag, download_page) when GitHub's latest release is NEWER than VERSION, else None.
+    # Any failure (offline, no releases yet, rate limit) returns None quietly — never raises.
+    import urllib.request
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "Watchwick"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            data = json.loads(r.read(1 << 20).decode("utf-8", "replace"))
+    except Exception:
+        return None
+    tag = str(data.get("tag_name") or "").lstrip("vV ").strip()
+    page = data.get("html_url") or f"https://github.com/{UPDATE_REPO}/releases/latest"
+    return (tag, page) if tag and _newer(tag, VERSION) else None
+
 
 def node_exe():
     import shutil
@@ -1259,7 +1282,6 @@ class Pill:
 
         self.c = tk.Canvas(r, bg=KEY, highlightthickness=0, bd=0)
         self.c.pack(fill="both", expand=True)
-        self.f_label = tkfont.Font(family="Segoe UI Semibold", size=10)
         self.f_big = tkfont.Font(family="Segoe UI Semibold", size=12)   # bold state word in the notch
         self.f_meta = tkfont.Font(family="Segoe UI", size=9)
         self.f_tiny = tkfont.Font(family="Segoe UI", size=8)    # side-dock state words
@@ -1320,20 +1342,15 @@ class Pill:
         self.win_rect = (0, 0, 0, 0)   # x, y, w, h of the window as last placed
         self.panel_span = (0, 0)       # side dock: screen y range of the full panel (peek reveal zone)
         self.swallow_release = False   # the press revealed the sliver: ignore its release
-        self.pill_w = self.S(340)     # fixed, constant collapsed width (never resizes)
         self.cur_total_h = self.S(40)
         self.pop = {}                  # sessionId -> monotonic time it completed
-        self.prev_states = {}
         self.flakes = []               # festive snow particles
         self.fx = None                 # geometry snapshot the festive layer draws from
         self._eq = None                # activity-equalizer params (x_right, cy, state)
+        self._count_chip = None        # collapsed pill: (cx, cy, n, colour) session-count badge, or None
         self._mascots = []             # Clawd instances to redraw each frame (blink / glance)
         self._overlay = []             # text drawn on TOP of the festive layer (so lights sit behind it)
-        self._ground_level = 0.0       # 0..1, settled snow building along the bottom edge
         self._snow_t = time.monotonic()
-        self.drift = None              # settled-snow ridge heights along the pill crown
-        self._drift_w = None
-        self._drift_level = 0.0        # 0..1, eases up so the drift "builds"
         self.bursts = []               # New Year's Eve confetti bursts
         self._burst_t = time.monotonic()
         self.toggle_event = threading.Event()
@@ -1350,6 +1367,10 @@ class Pill:
         if self.prefs.get("phone"):
             self.start_server()
         self.notified = set()          # once per continuous approval, even across source changes
+        self._update_checked = 0.0     # monotonic time of the last GitHub release check
+        self._update_worker_ran = False
+        self._update_thread_running = False
+        self._update_info = None       # (tag, download_page) when a newer release was found, else None
         self.wait_check_t = 0.0        # last time open approvals were checked against the foreground
         self.note = None               # (text, until) short message in the footer, e.g. a failed jump
         self.row_rects = []            # expanded list: (x0, y0, x1, y1) per session row, for the hand cursor
@@ -1707,6 +1728,19 @@ class Pill:
         elif st == "done":
             sparkle(cx + w * 0.75, ty - r * 0.1, max(2.0, r * 0.32), GOLD)   # gold reads on light + dark
 
+    def _draw_count_chip(self, cx, cy, n, color):
+        # A small "N" badge on the focal mascot's top-right when more than one session is live, so
+        # the collapsed pill shows there are others behind the one it follows. Tagged "motion" so it
+        # rides the per-frame redraw and always sits above the mascot. 9+ caps the width.
+        c, S = self.c, self.S
+        text = str(n) if n < 10 else "9+"
+        w = self.f_tiny.measure(text)
+        h = S(13)
+        x0, x1 = cx - w / 2 - S(3), cx + w / 2 + S(3)
+        c.create_polygon(rr_flat(x0, cy - h / 2, x1, cy + h / 2, h / 2),
+                         fill=color, outline=PANEL, width=max(1, S(1)), smooth=True, tags="motion")
+        c.create_text(cx, cy, text=text, fill=PANEL, font=self.f_tiny, tags="motion")
+
     def _draw_eq(self, x_r, cy, st):
         # A tiny activity equalizer, right-anchored at x_r, that fills the pill's blank tail and
         # reflects state: dancing bars while busy, an amber pulse on approval, a flat red on
@@ -1757,8 +1791,6 @@ class Pill:
                 "conf": random.choice(BULBS),               # colour used on New Year's Eve
             })
         self._snow_wh = (W, H)
-        self.drift = None                                   # re-grow the ridge for the new size
-        self._drift_level = 0.0
 
     def _draw_overlay(self):
         # text drawn last, over the festive back-layer, so the lights sit behind it
@@ -1812,7 +1844,6 @@ class Pill:
 
     def _draw_bursts(self, fx, t):
         c, S = self.c, self.S
-        W = fx["bx0"] + (fx["bx1"] - fx["bx0"])              # within the capsule
         if t - self._burst_t > 2.0:                          # a new firework every ~2s
             self._burst_t = t
             self.bursts.append({"x": fx["bx0"] + random.uniform(0.18, 0.82) * (fx["bx1"] - fx["bx0"]),
@@ -2049,6 +2080,8 @@ class Pill:
                 self.glyph(*args)
             for fn, args in self._mascots:
                 fn(*args)
+            if self._count_chip:
+                self._draw_count_chip(*self._count_chip)
             if self._eq:
                 self._draw_eq(*self._eq)
             self._draw_overlay()              # text on top of the lights
@@ -2058,6 +2091,7 @@ class Pill:
             return
         self.layout = None if (pops or self.anim_running or self.easing) else layout
         self.moving, self._mascots, self._eq, self._overlay = [], [], None, []
+        self._count_chip = None            # collapsed pill: "N sessions" badge on the focal mascot
         c.delete("all")
         self.hits = []
         self.foot_btns, self.foot_label = [], None
@@ -2310,6 +2344,11 @@ class Pill:
         else:
             self.moving.append((icx, cy, st, S(9), self.pop_progress(best.get("sessionId")), None))
             self.glyph(*self.moving[-1])
+        # "N sessions" badge on the focal mascot when the notch is following one of several, so you
+        # can see at a glance there are more behind it (open the list or side dock for the rest).
+        if self.snap["count"] > 1:
+            self._count_chip = (icx + S(8), cy - S(8), self.snap["count"], prov_color(best))
+            self._draw_count_chip(*self._count_chip)
         # right-side indicator: a mini mascot per OTHER agent that is busy / waiting / failed (so
         # you can see Codex is still working while the notch follows Claude), else the equalizer
         others = self.other_agents()
@@ -2439,6 +2478,7 @@ class Pill:
             ("Peek on" if on("peek") else "Peek off", lambda: self.option("peek")),
             ("Toasts on" if on("toasts") else "Toasts off", lambda: self.option("toasts")),
             ("Notify on" if on("notify") else "Notify off", lambda: self.option("notify")),
+            ("Updates on" if on("updates") else "Updates off", lambda: self.option("updates")),
             ("Reset", reset),
             ("Quit", self.root.destroy),
         ]
@@ -2479,6 +2519,7 @@ class Pill:
             tog("peek", "Peek", ""),                        # side pane with an arrow
             tog("toasts", "Toasts", ""),                    # speech bubble
             tog("notify", "Notify when an approval waits 30s", "\uEA8F", "\uE7ED"),   # bell / bell off
+            tog("updates", "Check for new versions (asks GitHub daily)", "\uE896"),   # download
         ]
         actions = [
             ("", None, "Reset position", reset),            # circular refresh arrow
@@ -2623,6 +2664,7 @@ class Pill:
             changed = True
 
         self.pop = {k: v for k, v in self.pop.items() if time.monotonic() - v < 0.6}
+        self.maybe_update()
 
         hide = self.force_hidden or self.prefs.get("dnd") or self.fullscreen_active() or self.should_hide()
         if hide and not self.hidden:
@@ -2644,12 +2686,25 @@ class Pill:
             changed = True
 
         pops = any(self.pop_progress(s.get("sessionId")) > 0 for s in self.snap["visible"])
-        animating = self.prefs.get("festive") or pops or self.anim_running or any(
-            # any active agent anywhere (focused, a notch mini, a side slot or a list row) keeps frames coming
+        # Work that needs a fast, smooth frame: a completion pop, an open/close, a side ease, or
+        # any active agent anywhere (focused, a notch mini, a side slot or a list row).
+        active_anim = pops or self.anim_running or self.easing or any(
             s.get("state") in ATTENTION for s in self.snap["visible"])
-        if not self.hidden and (changed or animating or self.easing) and not self.anim_running:
+        # Festive decoration animates on its own, but when it is the ONLY thing moving (idle, nothing
+        # waiting) it ticks at ~15 fps instead of 30 so an all-December widget isn't a constant drain.
+        festive_anim = bool(self.prefs.get("festive"))
+        animating = active_anim or festive_anim
+        if not self.hidden and (changed or animating) and not self.anim_running:
             self.render()                          # (render may start a side height ease → self.easing)
-        self.root.after(33 if (animating or self.easing) and not self.hidden else 220, self.tick)
+        if self.hidden:
+            delay = 220
+        elif active_anim:
+            delay = 33
+        elif festive_anim:
+            delay = 66
+        else:
+            delay = 220
+        self.root.after(delay, self.tick)
 
     # -- side dock peek: tuck into a sliver when nothing has needed a look for a while
     def update_peek(self):
@@ -2719,6 +2774,8 @@ class Pill:
         self.prefs[key] = not self.pref(key)
         if key in ("light", "festive"):
             self.apply_theme()
+        if key == "updates" and self.prefs[key]:
+            self._update_worker_ran = False     # check GitHub soon after it's switched on
         save_prefs(self.prefs)
         self.render()
 
@@ -2807,11 +2864,6 @@ class Pill:
         if self.leave_job:
             self.root.after_cancel(self.leave_job)
             self.leave_job = None
-
-    def hover_peek(self):
-        self.hover_job = None
-        if not self.expanded and not self.hidden:
-            self.set_expand(True, pin=False)
 
     def on_leave(self, _):
         self.hide_tip()
@@ -3058,10 +3110,43 @@ class Pill:
         self.root.after(4100, self._draw_foot_hover)
         self._draw_foot_hover()
 
-    def on_notify_click(self, sid):
-        s = next((x for x in self.snap["visible"] if x.get("sessionId") == sid), None)
+    def on_notify_click(self, payload):
+        # An "update available" popup carries ("update", download_page); anything else is a session id.
+        if isinstance(payload, tuple) and len(payload) == 2 and payload[0] == "update":
+            import webbrowser
+            webbrowser.open(payload[1])
+            return
+        s = next((x for x in self.snap["visible"] if x.get("sessionId") == payload), None)
         if s:
             self.jump(s)
+
+    # -- opt-in update check: ask GitHub (on a worker thread, at most daily) whether a newer
+    #    release exists, and surface it once per version as a tray popup + footer note.
+    def maybe_update(self):
+        if not self.pref("updates"):
+            return
+        now = time.monotonic()
+        if not self._update_thread_running and (not self._update_worker_ran or now - self._update_checked > 86400):
+            self._update_worker_ran = True
+            self._update_checked = now
+            self._update_thread_running = True
+            threading.Thread(target=self._update_worker, daemon=True).start()
+        info = self._update_info
+        if info and self.prefs.get("update_seen") != info[0]:
+            self.prefs["update_seen"] = info[0]     # tell them once per new version, not every tick
+            save_prefs(self.prefs)
+            self.note = (f"Watchwick {info[0]} is available — click the popup to download", time.monotonic() + 30)
+            if self.notifier.hwnd:
+                self.notifier.show("Watchwick update available",
+                                   f"Version {info[0]} is out. Click to download.", ("update", info[1]), sound=False)
+
+    def _update_worker(self):
+        try:
+            self._update_info = latest_release()
+        except Exception:
+            self._update_info = None
+        finally:
+            self._update_thread_running = False
 
     def needs_you(self, s):
         # what a notification is about: "approval" after NOTIFY_AFTER seconds, "stuck", or None

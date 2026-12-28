@@ -14,7 +14,7 @@ const core = require("../core/state");
 const usage = require("../core/usage");
 const qr = require("../core/qr");
 const icon = require("../core/icon");
-const { Phone, phoneState, addresses, isLoopback } = require("./phone");
+const { Phone, phoneState, addresses, isLanAddress, isLoopback } = require("./phone");
 const PAGE = path.join(__dirname,"..","web","index.html");
 
 // Share one stream source across tabs. Never send working directories,
@@ -183,6 +183,12 @@ if (require.main === module) {
     if (!host || !/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
       console.error(host ? "--host needs this computer's IPv4 address, like 192.168.1.20."
         : "No home-network address found. Connect to Wi-Fi, or pass --host <this computer's IPv4 address>.");
+      process.exit(1);
+    }
+    if (!isLanAddress(host)) {
+      console.error(`Refusing to serve the phone view on ${host}: it is not a private home-network address.\n` +
+        "To keep the dashboard off the public internet, Watchwick only serves paired phones on a private\n" +
+        "address — RFC-1918 (192.168.x.x, 10.x.x.x, 172.16-31.x.x) or Tailscale (100.64-127.x.x). Pass a home-network --host.");
       process.exit(1);
     }
     phone = new Phone({host, port});
