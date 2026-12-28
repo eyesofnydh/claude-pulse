@@ -25,7 +25,7 @@
 #   - the position, theme and toggles are remembered in ~/.claude/pulse/pill.json
 #   - only one copy runs at a time, so launching it again is harmless
 # =============================================================================
-import os, sys, json, time, glob, math, random, ctypes, threading
+import io, os, sys, json, time, glob, math, random, ctypes, threading
 from ctypes import wintypes
 import winsound
 import tkinter as tk
@@ -39,15 +39,15 @@ PREFS_FILE = os.path.join(ROOT, "pill.json")
 
 # ---- palette -----------------------------------------------------------------
 def theme(light):
-    global ACCENT, AMBER, OK, RED, PANEL, PANEL2, LINE, TEXT, DIM, FAINT
+    global ACCENT, AMBER, OK, RED, PANEL, PANEL2, LINE, EDGE, TEXT, DIM, FAINT
     if light:
         ACCENT, AMBER, OK, RED = "#08785c", "#985806", "#2c63b4", "#c0392b"
-        PANEL, PANEL2, LINE = "#ffffff", "#edf1f4", "#c9d4df"
+        PANEL, PANEL2, LINE, EDGE = "#ffffff", "#e9eef2", "#d3dce4", "#9fadbb"
         TEXT, DIM, FAINT = "#172129", "#405267", "#536377"
     else:
         ACCENT, AMBER, OK, RED = "#6fe8c3", "#ffc77e", "#83b8ff", "#ff8f8f"
-        PANEL, PANEL2, LINE = "#0e0f12", "#1b1d22", "#2a2d34"   # near-black notch panel
-        TEXT, DIM, FAINT = "#f4f6fa", "#aab3c2", "#727a8a"
+        PANEL, PANEL2, LINE, EDGE = "#111317", "#22252c", "#343943", "#565d6b"   # near-black notch panel, lighter rim
+        TEXT, DIM, FAINT = "#f4f6fa", "#b4bcca", "#8b93a3"
 
 
 # ---- festive (Christmas) --------------------------------------------------------
@@ -91,14 +91,14 @@ def play_jingle():
 
 
 def festive_palette(light):
-    global ACCENT, OK, RED, AMBER, PANEL, PANEL2, LINE, TEXT, DIM, FAINT
+    global ACCENT, OK, RED, AMBER, PANEL, PANEL2, LINE, EDGE, TEXT, DIM, FAINT
     if light:
         ACCENT, OK, RED, AMBER = "#0b7a4f", "#0b7a4f", "#c0392b", "#b06a06"
-        PANEL, PANEL2, LINE = "#f3faf4", "#e4f0e7", "#c4dccb"
+        PANEL, PANEL2, LINE, EDGE = "#f3faf4", "#e0eee4", "#c4dccb", "#93b9a0"
         TEXT, DIM, FAINT = "#14251b", "#3c5a47", "#577567"
     else:
         ACCENT, OK, RED, AMBER = "#5de89b", "#5de89b", "#ff7a7a", "#ffc77e"
-        PANEL, PANEL2, LINE = "#101d16", "#172b20", "#2a4133"
+        PANEL, PANEL2, LINE, EDGE = "#101d16", "#1b3226", "#2f4a3a", "#4d7a62"
         TEXT, DIM, FAINT = "#eef7f0", "#bcd6c6", "#8caa99"
 
 
@@ -488,19 +488,19 @@ class Backdrop:
         if self.hwnd and self.shown and owner:
             user32.SetWindowPos(self.hwnd, owner, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
-    def place(self, owner, x, y, polys, color, clip, k, shadow=True):
+    def place(self, owner, x, y, polys, color, clip, k, shadow=True, edge=None):
         # polys: flat polygons in the owner window's coordinates; (x, y): that window's screen
         # position; clip: (l, t, r, b) screen rect the backdrop (shadow included) must stay in.
-        self.commit(owner, self.prepare(x, y, polys, color, clip, k, shadow))
+        self.commit(owner, self.prepare(x, y, polys, color, clip, k, shadow, edge))
 
-    def prepare(self, x, y, polys, color, clip, k, shadow=True):
+    def prepare(self, x, y, polys, color, clip, k, shadow=True, edge=None):
         # The slow part (drawing the shape), done BEFORE the owner window moves or resizes, so
         # that commit() can follow the owner's change at once: two windows changing a few ms
         # apart is what made the old shape flash around the new one.
         if not self.hwnd:
             return None
         try:
-            return self._prepare(x, y, polys, color, clip, k, shadow)
+            return self._prepare(x, y, polys, color, clip, k, shadow, edge or color)
         except Exception:
             return None
 
@@ -522,8 +522,11 @@ class Backdrop:
         except Exception:
             self.hide()
 
-    def _prepare(self, x, y, polys, color, clip, k, shadow):
-        grown = [grow_poly(pl, 1.0) for pl in polys]
+    def _prepare(self, x, y, polys, color, clip, k, shadow, edge):
+        # The shape is grown by a hairline that shows around the owner window. Painted in `edge`
+        # it is an anti-aliased rim, which keeps the widget's outline visible on any background.
+        rim = max(1.0, round(k))
+        grown = [grow_poly(pl, rim) for pl in polys]
         xs = [v for pl in grown for v in pl[0::2]]
         ys = [v for pl in grown for v in pl[1::2]]
         m = int(round(12 * k)) if shadow else 2
@@ -536,30 +539,36 @@ class Backdrop:
             return None
         ox, oy = x - bx0, y - by0
         mkey = (bw, bh, ox, oy, shadow, k, tuple(tuple(round(v, 2) for v in pl) for pl in polys))
-        fkey = (mkey, color, bx0, by0)
+        fkey = (mkey, color, edge, bx0, by0)
         if fkey == self.full_key:
             return fkey, None, bx0, by0, bw, bh          # nothing changed: commit only restacks
         got = self.masks.pop(mkey, None)
         if got is None:
             ss = self.SS
-            big = Image.new("L", (bw * ss, bh * ss), 0)
-            dr = ImageDraw.Draw(big)
-            for pl in grown:
-                dr.polygon([((pl[i] + ox) * ss, (pl[i + 1] + oy) * ss) for i in range(0, len(pl), 2)], fill=255)
-            mask = big.resize((bw, bh), Image.BOX)
+
+            def trace(shapes):
+                big = Image.new("L", (bw * ss, bh * ss), 0)
+                dr = ImageDraw.Draw(big)
+                for pl in shapes:
+                    dr.polygon([((pl[i] + ox) * ss, (pl[i + 1] + oy) * ss) for i in range(0, len(pl), 2)], fill=255)
+                return big.resize((bw, bh), Image.BOX)
+
+            mask, inner = trace(grown), trace(polys)
             alpha = mask
             if shadow:
                 sh = Image.new("L", (bw, bh), 0)
                 sh.paste(mask, (0, int(round(2 * k))))
-                sh = sh.filter(ImageFilter.GaussianBlur(5 * k)).point(lambda v: int(v * 0.30))
+                sh = sh.filter(ImageFilter.GaussianBlur(5 * k)).point(lambda v: int(v * 0.42))
                 alpha = ImageChops.add(mask, ImageChops.multiply(sh, ImageChops.invert(mask)))
-            got = (mask, alpha)
+            got = (mask, inner, alpha)
         self.masks[mkey] = got                          # most recent last; keep a handful
         while len(self.masks) > 8:
             self.masks.pop(next(iter(self.masks)))
-        mask, alpha = got
-        r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
-        chans = [mask.point(lambda v, c=c: v * c // 255) for c in (b, g, r)]   # premultiplied BGR
+        mask, inner, alpha = got
+        chans = []                                      # premultiplied BGR: `edge` rim, `color` inside
+        for i in (5, 3, 1):
+            tone = inner.point(lambda v, e=int(edge[i:i + 2], 16), f=int(color[i:i + 2], 16): e + (f - e) * v // 255)
+            chans.append(ImageChops.multiply(tone, mask))
         return fkey, Image.merge("RGBA", (*chans, alpha)).tobytes(), bx0, by0, bw, bh
 
     def _blit(self, data, x, y, w, h):
@@ -580,6 +589,87 @@ class Backdrop:
             gdi32.DeleteObject(bmp)
             gdi32.DeleteDC(mem)
             user32.ReleaseDC(None, screen)
+
+
+# Tk's canvas draws shapes with hard, stair-stepped edges. Pill.smooth() runs a drawing routine
+# against this recorder instead of the canvas, then paints the result as one anti-aliased image.
+class Recorder:
+    def __init__(self):
+        self.ops = []
+
+    def _add(self, kind, pts, kw):
+        if len(pts) == 1:
+            pts = pts[0]
+        if pts and isinstance(pts[0], (tuple, list)):
+            pts = [v for p in pts for v in p]
+        self.ops.append((kind, list(pts), kw))
+
+    def create_rectangle(self, *p, **k): self._add("rect", p, k)
+    def create_oval(self, *p, **k): self._add("oval", p, k)
+    def create_polygon(self, *p, **k): self._add("poly", p, k)
+    def create_line(self, *p, **k): self._add("line", p, k)
+    def create_arc(self, *p, **k): self._add("arc", p, k)
+
+
+class Sprites:
+    SS = 6                              # supersampling factor
+    KEEP = 500                          # finished images kept (animations loop, so most frames hit)
+
+    def __init__(self):
+        self.cache = {}
+
+    def get(self, ops):
+        # ops -> (PhotoImage, x, y). Positions are rounded to 1/4 px and stored relative to the
+        # image, so the same drawing somewhere else (or later in its loop) reuses the image.
+        pad = 2 + max((k.get("width") or 0) for _, _, k in ops)
+        x0 = math.floor(min(min(p[0::2]) for _, p, _ in ops) - pad)
+        y0 = math.floor(min(min(p[1::2]) for _, p, _ in ops) - pad)
+        w = math.ceil(max(max(p[0::2]) for _, p, _ in ops) + pad) - x0
+        h = math.ceil(max(max(p[1::2]) for _, p, _ in ops) + pad) - y0
+        key = (w, h, tuple((kind, tuple(round((v - (y0 if i % 2 else x0)) * 4) for i, v in enumerate(p)),
+                            k.get("fill"), k.get("outline"), k.get("width"), k.get("start"), k.get("extent"),
+                            k.get("capstyle")) for kind, p, k in ops))
+        img = self.cache.pop(key, None)
+        if img is None:
+            img = self._render(key)
+        self.cache[key] = img                           # most recent last
+        while len(self.cache) > self.KEEP:
+            self.cache.pop(next(iter(self.cache)))
+        return img, x0, y0
+
+    def _render(self, key):
+        w, h, ops = key
+        ss = self.SS if w * h < 12000 else 4
+        big = Image.new("RGBA", (w * ss, h * ss), (0, 0, 0, 0))
+        d = ImageDraw.Draw(big)
+        for kind, q, fill, outline, width, start, extent, cap in ops:
+            v = [n * ss / 4 for n in q]
+            wd = max(1, int(round((width or 1) * ss)))
+            if kind == "rect":
+                d.rectangle((v[0], v[1], max(v[0], v[2] - 1), max(v[1], v[3] - 1)), fill=fill or None)
+            elif kind == "oval":
+                if fill:
+                    d.ellipse((v[0], v[1], v[2] - 1, v[3] - 1), fill=fill)
+                if outline and width:                   # Tk centres the stroke on the edge
+                    o = wd / 2
+                    d.ellipse((v[0] - o, v[1] - o, v[2] + o - 1, v[3] + o - 1), outline=outline, width=wd)
+            elif kind == "poly":
+                d.polygon(v, fill=fill or None)
+            elif kind == "arc":                         # Tk: degrees anticlockwise from 3 o'clock
+                o = wd / 2
+                d.arc((v[0] - o, v[1] - o, v[2] + o - 1, v[3] + o - 1), -(start + extent), -start, fill=outline, width=wd)
+                cx, cy, r = (v[0] + v[2]) / 2, (v[1] + v[3]) / 2, (v[2] - v[0]) / 2
+                for a in (start, start + extent):       # round ends
+                    ex, ey = cx + r * math.cos(math.radians(a)), cy - r * math.sin(math.radians(a))
+                    d.ellipse((ex - o, ey - o, ex + o - 1, ey + o - 1), fill=outline)
+            else:
+                d.line(v, fill=fill, width=wd, joint="curve")
+                if cap == "round":
+                    for ex, ey in ((v[0], v[1]), (v[-2], v[-1])):
+                        d.ellipse((ex - wd / 2, ey - wd / 2, ex + wd / 2 - 1, ey + wd / 2 - 1), fill=fill)
+        out = io.BytesIO()
+        big.resize((w, h), Image.BOX).save(out, "PNG", compress_level=1)
+        return tk.PhotoImage(data=out.getvalue())
 
 
 class MONITORINFO(ctypes.Structure):
@@ -673,6 +763,14 @@ def fit(text, font, maxw):
     while text and font.measure(text + "…") > maxw:
         text = text[:-1]
     return text + "…"
+
+
+def fit_tail(text, font, maxw):
+    # Like fit(), for "a  ·  b  ·  12m 40s" lines: shorten the front and keep the last part (the time).
+    head, sep, tail = text.rpartition("  ·  ")
+    if not sep or font.measure(text) <= maxw or font.measure(sep + tail) > maxw * 0.6:
+        return fit(text, font, maxw)
+    return fit(head, font, maxw - font.measure(sep + tail)) + sep + tail
 
 
 def rr_points(x0, y0, x1, y1, r, per_corner=10):
@@ -1309,6 +1407,7 @@ class Pill:
         self.geom = None
         self.hits = []
         self.foot_btns = []            # footer icons: (x0, y0, x1, y1, glyph, colour, hover label)
+        self.row_hover = None          # index into row_rects under the cursor, or None
         self.foot_hover = None         # index into foot_btns under the cursor, or None
         self.foot_label = None         # (x, y, max width) of the footer's hover-label spot
         self.hidden = False            # currently withdrawn (any reason)
@@ -1347,7 +1446,8 @@ class Pill:
         self.flakes = []               # festive snow particles
         self.fx = None                 # geometry snapshot the festive layer draws from
         self._eq = None                # activity-equalizer params (x_right, cy, state)
-        self._count_chip = None        # collapsed pill: (cx, cy, n, colour) session-count badge, or None
+        self.sprites = Sprites()       # anti-aliased drawings, see smooth()
+        self._held = []                # images on the canvas outside the per-frame redraw (Tk needs a reference)
         self._mascots = []             # Clawd instances to redraw each frame (blink / glance)
         self._overlay = []             # text drawn on TOP of the festive layer (so lights sit behind it)
         self._snow_t = time.monotonic()
@@ -1511,6 +1611,8 @@ class Pill:
             word = "Thinking…" if st == "thinking" else "Working"
             color = TEXT
             lab = "" if self.prefs.get("privacy") else clip(b.get("label", ""), 40)
+            if lab.rstrip("….") == word.rstrip("…"):
+                lab = ""                    # don't say "Thinking" twice
             n = b.get("subagentCount") or 0
             parts = [lab, proj, f"{n} subagent{'s' if n != 1 else ''}" if n else "",
                      fmt_dur(t - b["startedAt"]) if b.get("startedAt") else ""]
@@ -1525,17 +1627,53 @@ class Pill:
         return st, word, color, "  ·  ".join(p for p in parts if p), mascot
 
     def mascot_fn(self, kind):
-        return {"codex": self.draw_codex, "gemini": self.draw_gemini}.get(kind, self.draw_claude)
+        fn = {"codex": self.draw_codex, "gemini": self.draw_gemini}.get(kind, self.draw_claude)
+        return lambda *args: self.smooth(fn, *args)
 
-    def glyph(self, cx, cy, st, r, pop=0.0, ring=None):
+    def smooth(self, draw, *args, canvas=None):
+        # Run draw(*args), which paints on self.c, with anti-aliased edges. Without Pillow it
+        # simply draws straight onto the canvas as before.
+        real = self.c
+        if Image is None:
+            self.c = canvas or real
+            try:
+                draw(*args)
+            finally:
+                self.c = real
+            return
+        self.c = rec = Recorder()
+        try:
+            draw(*args)
+        finally:
+            self.c = real
+        if not rec.ops:
+            return
+        img, x, y = self.sprites.get(rec.ops)
+        tags = rec.ops[0][2].get("tags") or ()
+        (canvas or real).create_image(x, y, image=img, anchor="nw", tags=tags)
+        if "motion" not in tags:
+            self._held.append(img)
+
+    def solid(self, canvas, flat, fill, smooth, back):
+        inset = back.hwnd is not None
+        canvas.create_polygon(grow_poly(flat, -1.0) if inset else flat, fill=fill, outline="", width=0,
+                              smooth=smooth and not inset, tags="body")
+
+    def fill_poly(self, flat, fill, tags=()):
+        self.smooth(lambda: self.c.create_polygon(flat, fill=fill, outline="", width=0, tags=tags))
+
+    def glyph(self, *args):
+        self.smooth(self._glyph, *args)
+
+    def _glyph(self, cx, cy, st, r, pop=0.0, ring=None):
         c, S = self.c, self.S
         w = max(2, S(2.4))
         if ring:
             c.create_oval(cx - r - S(3), cy - r - S(3), cx + r + S(3), cy + r + S(3),
                           tags="motion", outline=ring, width=max(1, S(1.4)))
         if st in BUSY:
-            c.create_oval(cx - r, cy - r, cx + r, cy + r, tags="motion", outline=PANEL2 if r > S(5) else LINE, width=w)
-            c.create_arc(cx - r, cy - r, cx + r, cy + r, start=-(time.monotonic() * 255) % 360, extent=110,
+            c.create_oval(cx - r, cy - r, cx + r, cy + r, tags="motion", outline=LINE, width=w)
+            c.create_arc(cx - r, cy - r, cx + r, cy + r, start=-(int(time.monotonic() * 25.5) * 10) % 360, extent=110,
                          style="arc", tags="motion", outline=ACCENT, width=w)
         elif st == "permission":
             p = 0.72 + 0.28 * (0.5 + 0.5 * math.sin(time.monotonic() * 3.2))
@@ -1571,7 +1709,7 @@ class Pill:
         t = max(1.0, r * 0.3)                               # limb thickness
         tn = time.monotonic()
         if glow:                                            # warm halo behind the focal mascot
-            self._halo(cx, cy, r, "#ff9a5a")
+            self._halo(cx, cy, r, "#ff9a5a", glow)
         c.create_rectangle(cx - bw - t * 1.2, cyc - r * 0.2, cx - bw + 1, cyc - r * 0.2 + t, fill=clay, width=0, tags="motion")  # left arm
         c.create_rectangle(cx + bw - 1, cyc + r * 0.1, cx + bw + t * 1.2, cyc + r * 0.1 + t, fill=clay, width=0, tags="motion")  # right arm
         span, n = bw * 1.5, 4                               # legs
@@ -1597,13 +1735,14 @@ class Pill:
         if festive:
             self._santa_hat(cx, cyc - bh, bw, r)
 
-    def _halo(self, cx, cy, r, color):
-        # soft pulsing glow behind the focal mascot (three stacked tints of the panel colour)
-        pulse = 0.5 + 0.5 * math.sin(time.monotonic() * 2.4)
-        for gi, gf in ((1.7, 0.10), (1.35, 0.17), (1.05, 0.25)):
-            gr = r * gi * (0.92 + 0.12 * pulse)
+    def _halo(self, cx, cy, r, color, behind):
+        # soft pulsing glow behind the focal mascot: thin rings, brighter inward,
+        # starting from the colour already behind it
+        pulse = round((0.5 + 0.5 * math.sin(time.monotonic() * 2.4)) * 8) / 8
+        for i in range(12):
+            gr = r * (1.75 - 0.09 * i) * (0.94 + 0.06 * pulse)
             self.c.create_oval(cx - gr, cy - gr, cx + gr, cy + gr,
-                               fill=lerp_color(PANEL, color, gf), width=0, tags="motion")
+                               fill=lerp_color(behind, color, 0.018 * (i + 1)), width=0, tags="motion")
 
     def _santa_hat(self, cx, by, bw, r):
         # tiny santa hat sitting on a mascot whose head top is at y=by and half-width is bw
@@ -1624,7 +1763,7 @@ class Pill:
         case, screen, ink = "#4a7dff", "#0d1424", "#e8f0ff"
         tn = time.monotonic()
         if glow:                                            # cool halo behind the focal mascot
-            self._halo(cx, cy, r, "#6f9bff")
+            self._halo(cx, cy, r, "#6f9bff", glow)
         bw, bh = r * 1.15, r * 0.82                         # case half-width / half-height
         cyc = cy + r * 0.14                                 # drop a touch: the antenna sits above
         k = max(1.0, r * 0.22)                              # chamfered (pixel-rounded) corners
@@ -1672,7 +1811,7 @@ class Pill:
             ah, tr = r * 0.42, max(1.5, r * 0.17)
             c.create_line(cx, y0, cx, y0 - ah, fill=case, width=max(1, S(1.4)), tags="motion")
             if st in BUSY:
-                tip = lerp_color("#2b3f73", "#8fd3ff", 0.5 + 0.5 * math.sin(tn * 6))
+                tip = lerp_color("#2b3f73", "#8fd3ff", round((0.5 + 0.5 * math.sin(tn * 6)) * 8) / 8)
             elif st == "permission":
                 tip = AMBER
             elif st in FAIL:
@@ -1689,7 +1828,7 @@ class Pill:
         body, crown, shade, dark = "#8b6cf0", "#c4b3ff", "#6a4fd1", "#141414"
         tn = time.monotonic()
         if glow:                                            # violet halo behind the focal mascot
-            self._halo(cx, cy, r, "#a98bff")
+            self._halo(cx, cy, r, "#a98bff", glow)
         w = r * 1.2                                         # half-width at the girdle
         ty, gy, by = cy - r * 0.85, cy - r * 0.3, cy + r * 0.85   # table / girdle / bottom
         fw, ft = max(1.0, r * 0.3), max(1.0, r * 0.28)      # feet
@@ -1728,25 +1867,15 @@ class Pill:
         elif st == "done":
             sparkle(cx + w * 0.75, ty - r * 0.1, max(2.0, r * 0.32), GOLD)   # gold reads on light + dark
 
-    def _draw_count_chip(self, cx, cy, n, color):
-        # A small "N" badge on the focal mascot's top-right when more than one session is live, so
-        # the collapsed pill shows there are others behind the one it follows. Tagged "motion" so it
-        # rides the per-frame redraw and always sits above the mascot. 9+ caps the width.
-        c, S = self.c, self.S
-        text = str(n) if n < 10 else "9+"
-        w = self.f_tiny.measure(text)
-        h = S(13)
-        x0, x1 = cx - w / 2 - S(3), cx + w / 2 + S(3)
-        c.create_polygon(rr_flat(x0, cy - h / 2, x1, cy + h / 2, h / 2),
-                         fill=color, outline=PANEL, width=max(1, S(1)), smooth=True, tags="motion")
-        c.create_text(cx, cy, text=text, fill=PANEL, font=self.f_tiny, tags="motion")
+    def _draw_eq(self, *args):
+        self.smooth(self._eq_bars, *args)
 
-    def _draw_eq(self, x_r, cy, st):
+    def _eq_bars(self, x_r, cy, st):
         # A tiny activity equalizer, right-anchored at x_r, that fills the pill's blank tail and
         # reflects state: dancing bars while busy, an amber pulse on approval, a flat red on
         # failure, a little rising staircase when done, dim flat bars when idle. Tagged "motion".
         c, S = self.c, self.S
-        bars, bw, gap, maxh = 4, max(2, S(2.6)), S(2.4), S(14)
+        bars, bw, gap, maxh = 4, S(3), S(3), S(18)
         left = x_r - (bars * bw + (bars - 1) * gap)
         t = time.monotonic()
         if st in BUSY:
@@ -1770,7 +1899,8 @@ class Pill:
                 f = 0.22                            # idle: low flat bars
             h = max(S(2), maxh * f)
             bx = left + i * (bw + gap)
-            c.create_rectangle(bx, cy - h / 2, bx + bw, cy + h / 2, fill=col, width=0, tags="motion")
+            mid, half = bx + bw / 2, max(0.1, (h - bw) / 2)
+            c.create_line(mid, cy - half, mid, cy + half, fill=col, width=bw, capstyle="round", tags="motion")
 
     # -- festive layer: snow, string lights, a snowman and a santa hat ------------
     # Everything here is tagged "motion" so it rides the same fast per-frame redraw
@@ -1822,13 +1952,15 @@ class Pill:
             if fl["y"] > ch + S(2):
                 fl["y"] = -S(2)
                 fl["x"] = (fl["x"] + 0.37) % 1.0
-        self._draw_snowdrift(fx, tnow)                       # snow banked along the capsule's bottom
-        self._draw_snowman(fx)
-        trailc = lerp_color(PANEL, SNOWC, 0.30)              # soft streak each flake leaves behind
+        self.smooth(self._draw_snowdrift, fx, int(tnow * 2) / 2)                       # snow banked along the capsule's bottom
+        self.smooth(self._draw_snowman, fx)
+        trailc = lerp_color(PANEL, SNOWC, 0.18)              # soft streak each flake leaves behind
         for fl in self.flakes:                               # falling layer, drawn in front
             px = min(max(bx0 + fl["x"] * cw + math.sin(tnow * fl["w"] + fl["ph"]) * fl["amp"],
                          bx0 + fl["r"]), bx1 - fl["r"])
             py = byTop + fl["y"]
+            if py + fl["r"] > byBot - S(2):                     # keep it inside the panel's edge
+                continue
             if nye:                                          # confetti: tumbling colour chips
                 spin = abs(math.sin(tnow * fl["w"] * 3 + fl["ph"]))
                 hw, hh = fl["r"] * (0.4 + spin), fl["r"] * 1.3
@@ -1837,8 +1969,10 @@ class Pill:
             else:
                 r = fl["r"]
                 tlen = max(S(4), fl["vy"] * 0.05)            # longer streak for faster flakes
-                c.create_line(px, py - tlen, px, py, fill=trailc, width=max(1, r * 0.6), tags="motion")
-                c.create_oval(px - r, py - r, px + r, py + r, fill=fl["col"], width=0, tags="motion")
+                tags = ("motion", "flake")
+                c.create_line(px, py - tlen, px, py, fill=trailc, width=max(1, r * 0.6), tags=tags)
+                self.smooth(lambda: self.c.create_oval(px - r, py - r, px + r, py + r, fill=lerp_color(PANEL, fl["col"], 0.5), width=0, tags=tags))
+        c.tag_raise("flake", "body")                         # snow falls behind the text, never across it
         if nye:
             self._draw_bursts(fx, tnow)
 
@@ -1868,23 +2002,23 @@ class Pill:
         x0, x1 = fx["bx0"] + S(12), fx["bx1"] - S(12)
         if x1 - x0 < S(20):
             return
-        y = fx["byTop"] + S(6)
+        y = fx["byTop"] + S(2)                               # hugs the top edge, clear of the text
         n = max(5, int((x1 - x0) / S(28)))
-        pts = [(x0 + (i / n) * (x1 - x0), y + math.sin((i / n) * math.pi) * S(4)) for i in range(n + 1)]
-        for i in range(n):
-            c.create_line(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1],
-                          fill=WIRE, width=max(1, S(1)), tags="motion")
+        pts = [(x0 + (i / n) * (x1 - x0), y + math.sin((i / n) * math.pi) * S(2)) for i in range(n + 1)]
+        self.smooth(lambda: self.c.create_line(*[v for p in pts for v in p], fill=WIRE, width=max(1, S(1)), tags="motion"))
         r = max(2, S(2.4))
-        for i, (lx, ly) in enumerate(pts):
-            col = BULBS[i % len(BULBS)]
-            tw = 0.5 + 0.5 * math.sin(t * 1.8 - i * 0.8)            # chase: a wave rippling left→right
-            lit = lerp_color("#2a3630", col, 0.35 + 0.65 * tw)
-            bcy = ly + S(3)
+
+        def bulb(lx, ly, col, tw):
+            c = self.c
             if tw > 0.62:                                          # soft glow when bright
                 gr = r + S(2)
-                c.create_oval(lx - gr, bcy - gr, lx + gr, bcy + gr,
+                c.create_oval(lx - gr, ly - gr, lx + gr, ly + gr,
                               fill=lerp_color(PANEL, col, 0.22), width=0, tags="motion")
-            c.create_oval(lx - r, bcy - r, lx + r, bcy + r, fill=lit, width=0, tags="motion")
+            c.create_oval(lx - r, ly - r, lx + r, ly + r, fill=lerp_color("#2a3630", col, 0.35 + 0.65 * tw),
+                          width=0, tags="motion")
+        for i, (lx, ly) in enumerate(pts):
+            tw = round((0.5 + 0.5 * math.sin(t * 1.8 - i * 0.8)) * 12) / 12   # chase: a wave rippling left→right
+            self.smooth(bulb, round(lx), round(ly + S(2)), BULBS[i % len(BULBS)], tw)
 
     def _draw_snowdrift(self, fx, t):
         # snow banked along the bottom of the capsule, with an uneven crest, clipped to its
@@ -1904,16 +2038,16 @@ class Pill:
             o = math.sqrt(max(0.0, rb * rb - dy * dy))
             return bx0 + rb - o, bx1 - rb + o
 
-        depth = S(6)
+        depth = S(3)
         base = byBot - depth
         n = max(14, int(Wd / S(10)))
         crest = []
         for i in range(n + 1):
             f = i / n
             x = bx0 + f * Wd
-            bump = (math.sin(f * 3.3 + 0.5) * S(3.4)      # slow rolling dunes
-                    + math.sin(f * 7.7 + 2.1) * S(1.8)
-                    + math.sin(f * 17.0 - t * 0.3) * S(0.9))
+            bump = (math.sin(f * 3.3 + 0.5) * S(1.8)      # slow rolling dunes
+                    + math.sin(f * 7.7 + 2.1) * S(1.0)
+                    + math.sin(f * 17.0 - t * 0.3) * S(0.5))
             y = base - bump
             xl, xr = span(y)
             crest.append((min(max(x, xl), xr), y))
@@ -1977,7 +2111,7 @@ class Pill:
         opening = ease > 0.001
         expanded = ease > 0.02
 
-        CW, CH = S(300), S(52)                         # collapsed capsule size (compact)
+        CW, CH = S(340), S(56)                         # collapsed capsule size (compact)
         # Side dock: clicking an agent's slot opens just that agent's sessions in a narrower
         # panel with no footer (right-click or "All sessions" opens the full list + settings).
         agent_view = self.filter_provider if side_dock else None
@@ -2080,8 +2214,6 @@ class Pill:
                 self.glyph(*args)
             for fn, args in self._mascots:
                 fn(*args)
-            if self._count_chip:
-                self._draw_count_chip(*self._count_chip)
             if self._eq:
                 self._draw_eq(*self._eq)
             self._draw_overlay()              # text on top of the lights
@@ -2091,7 +2223,7 @@ class Pill:
             return
         self.layout = None if (pops or self.anim_running or self.easing) else layout
         self.moving, self._mascots, self._eq, self._overlay = [], [], None, []
-        self._count_chip = None            # collapsed pill: "N sessions" badge on the focal mascot
+        self._held = []
         c.delete("all")
         self.hits = []
         self.foot_btns, self.foot_label = [], None
@@ -2100,7 +2232,7 @@ class Pill:
                    "docked": docked, "rb": rb}
         if peek:
             self.slot_rects = []              # nothing to hover while tucked away
-            self.commit_frame(geom, x, y, [self._draw_sliver(W, total_h)], PANEL, shadow=False)
+            self.commit_frame(geom, x, y, [self._draw_sliver(W, total_h)], PANEL, shadow=False, edge=EDGE)
             return
 
         # the body shape: square-top / round-bottom notch when docked, fully-rounded card when floating
@@ -2118,8 +2250,11 @@ class Pill:
         # recolour the whole panel instead of adding a border.
         # On the side dock only the slot/row that needs you lights up (see _draw_side), so the
         # panel itself stays neutral and it is obvious WHICH agent is waiting.
-        if side_dock:
+        # The open list does the same per row, so there the panel stays neutral too.
+        edge = AMBER if st == "permission" else RED if st in FAIL else EDGE
+        if side_dock or expanded:
             body = PANEL
+            edge = EDGE
         elif st == "permission":
             body = lerp_color(PANEL, AMBER, 0.14 + 0.12 * (0.5 + 0.5 * math.sin(time.monotonic() * 3.2)))
         elif st in FAIL:
@@ -2128,17 +2263,18 @@ class Pill:
             body = PANEL
         # (the side shape is traced point-for-point: smoothing would round off its sharp ear tips)
         body_poly = shape(bx0, byTop, bx1, byBot, rb)
-        c.create_polygon(body_poly, fill=body, outline="", width=0, smooth=not side_dock)
+        # Its own edge is stair-stepped, so it sits 1 px inside the backdrop's anti-aliased one.
+        self.solid(c, body_poly, body, not side_dock, self.back)
 
         if fest_layer:
             self._festive_back()              # lights behind everything
         if expanded:
             self._draw_expanded(bx0, bx1, byTop, byBot, head_h, foot_h, row_h, rows,
-                                agent_view=agent_view, highlight=side_dock)
+                                agent_view=agent_view)
         elif side_dock:
             self._draw_side(bx0, bx1, byTop, byBot, side_rows, body, festive)
         else:
-            self._draw_collapsed(bx0, bx1, byTop, byBot, st, word, color, detail, mascot, best, festive)
+            self._draw_collapsed(bx0, bx1, byTop, byBot, st, word, color, detail, mascot, best, festive, body)
         self._draw_overlay()                  # text on top of the lights
         self._draw_foot_hover()
         if fest_layer:
@@ -2147,13 +2283,13 @@ class Pill:
             bw_ = max(3, S(4))
             c.create_rectangle(bx1 - bw_ - S(5), byTop + rb * 0.6, bx1 - S(5), byBot - rb * 0.6,
                                fill=ACCENT, width=0)
-        self.commit_frame(geom, x, y, [body_poly], body)
+        self.commit_frame(geom, x, y, [body_poly], body, edge=edge)
 
-    def commit_frame(self, geom, x, y, polys, color, shadow=True):
+    def commit_frame(self, geom, x, y, polys, color, shadow=True, edge=None):
         # End of a full redraw. Order matters for a flicker-free change: draw the backdrop's new
         # shape first (the slow part), then move/resize the window and paint the finished frame
         # in one go, then swap the backdrop straight after, so the two never sit out of step.
-        ready = self.back.prepare(x, y, polys, color, self.area(), self.k, shadow)
+        ready = self.back.prepare(x, y, polys, color, self.area(), self.k, shadow, edge)
         if geom != self.geom:
             self.root.geometry(geom)
             self.geom = geom
@@ -2263,18 +2399,18 @@ class Pill:
             sst = s.get("state", "idle")
             loud = self.slot_loud(s)
             prov = s.get("provider", "claude")
+            tint = PANEL
             if (sst == "permission" or sst in FAIL) and h > S(16):
                 if sst == "permission":
                     tint = lerp_color(PANEL, AMBER, 0.16 + 0.12 * (0.5 + 0.5 * math.sin(time.monotonic() * 3.2)))
                 else:
                     tint = lerp_color(PANEL, RED, 0.16)
-                c.create_polygon(rr_flat(bx0 + S(4), y + S(1), bx1 - S(4), y + h - S(3), S(10)),
-                                 fill=tint, outline="", width=0, smooth=True)
+                self.fill_poly(rr_flat(bx0 + S(4), y + S(1), bx1 - S(4), y + h - S(3), S(10)), tint)
             if h >= S(24):                              # (a slot growing in shows its mascot once it fits)
                 icy = y + (S(17) if loud else S(16))
                 kind = mascot_kind(s)
                 if kind:
-                    fn, args = self.mascot_fn(kind), (cx, icy, S(7.5), sst, festive, sst in ATTENTION)
+                    fn, args = self.mascot_fn(kind), (cx - (S(5) if n > 1 else 0), icy, S(7.5), sst, festive, tint if sst in ATTENTION else None)
                     self._mascots.append((fn, args))
                     fn(*args)
                 else:
@@ -2291,7 +2427,7 @@ class Pill:
                 if el and h >= S(52):
                     c.create_text(cx, y + S(47), text=el, fill=lerp_color(PANEL, FAINT, fade), font=self.f_tiny)
             if n > 1 and h >= S(24):                    # several sessions for this agent
-                c.create_text(bx1 - S(5), y + S(2), text=str(n), fill=FAINT, font=self.f_tiny, anchor="ne")
+                c.create_text(bx1 - S(3), y + (S(17) if loud else S(16)), text=f"×{n}", fill=DIM, font=self.f_tiny, anchor="e")
             if n:                                       # (the placeholder slot has no sessions to open)
                 self.hits.append((bx0, y, bx1, y + h, lambda p=prov: self.open_agent(p)))
                 self.slot_rects.append((y, y + h, prov))
@@ -2332,29 +2468,24 @@ class Pill:
         order = [p for p in known if p in by] + [p for p in by if p not in known]
         return [by[p] for p in order[:3]]
 
-    def _draw_collapsed(self, bx0, bx1, byTop, byBot, st, word, color, detail, mascot, best, festive):
+    def _draw_collapsed(self, bx0, bx1, byTop, byBot, st, word, color, detail, mascot, best, festive, body):
         # Clean, Dynamic-Island layout: focal icon (left) · two text lines (middle) · indicator (right)
         S = self.S
         cy = (byTop + byBot) / 2
-        icx = bx0 + S(23)
+        icx = bx0 + S(28)
         if mascot:
-            fn, args = self.mascot_fn(mascot), (icx, cy, S(9), st, festive, True)
+            fn, args = self.mascot_fn(mascot), (icx, cy, S(11), st, festive, body)
             self._mascots.append((fn, args))
             fn(*args)
         else:
             self.moving.append((icx, cy, st, S(9), self.pop_progress(best.get("sessionId")), None))
             self.glyph(*self.moving[-1])
-        # "N sessions" badge on the focal mascot when the notch is following one of several, so you
-        # can see at a glance there are more behind it (open the list or side dock for the rest).
-        if self.snap["count"] > 1:
-            self._count_chip = (icx + S(8), cy - S(8), self.snap["count"], prov_color(best))
-            self._draw_count_chip(*self._count_chip)
         # right-side indicator: a mini mascot per OTHER agent that is busy / waiting / failed (so
         # you can see Codex is still working while the notch follows Claude), else the equalizer
         others = self.other_agents()
         right = bx1 - (S(34) if festive else S(16))   # leave the corner for the snowman when festive
         if others:
-            mr, sw = S(7), S(26)                       # mini radius; slot width (Clawd's arms need ~3.2r)
+            mr, sw = S(8), S(30)                       # mini radius; slot width (Clawd's arms need ~3.2r)
             tot = len(others) * sw
             dx = right - tot + sw / 2
             for s in others:
@@ -2368,20 +2499,26 @@ class Pill:
                                         self.pop_progress(s.get("sessionId")), prov_color(s)))
                     self.glyph(*self.moving[-1])
                 dx += sw
-            text_right = right - tot - S(8)
+            text_right = right - tot - S(12)
+            self.c.create_line(text_right + S(6), cy - S(12), text_right + S(6), cy + S(12), fill=EDGE)
             self._eq = None
         else:
             self._eq = (right, cy, st)
             self._draw_eq(*self._eq)
             text_right = right - S(42)
         # two text lines between the icon and the indicator (overlay → above the lights)
-        tx = bx0 + S(42)
+        tx = bx0 + S(54)
         maxw = max(S(30), text_right - tx)
-        self._overlay.append((tx, cy - S(8), fit(word, self.f_big, maxw), color, self.f_big, "w"))
+        ty, wordw = (cy - S(9) if detail else cy), maxw
+        if self.snap["count"] > 1:             # the notch follows one of several: say so, quietly
+            many = f"{self.snap['count']} sessions"
+            wordw = maxw - self.f_meta.measure(many) - S(10)
+            self._overlay.append((text_right, ty + S(1), many, FAINT, self.f_meta, "e"))
+        self._overlay.append((tx, ty, fit(word, self.f_big, wordw), color, self.f_big, "w"))
         if detail:
-            self._overlay.append((tx, cy + S(9), fit(detail, self.f_meta, maxw), DIM, self.f_meta, "w"))
+            self._overlay.append((tx, cy + S(10), fit_tail(detail, self.f_meta, maxw), DIM, self.f_meta, "w"))
 
-    def _draw_expanded(self, bx0, bx1, byTop, byBot, head_h, foot_h, row_h, rows, agent_view=None, highlight=False):
+    def _draw_expanded(self, bx0, bx1, byTop, byBot, head_h, foot_h, row_h, rows, agent_view=None):
         S, c = self.S, self.c
         sn = self.snap
         self.row_rects = []
@@ -2398,22 +2535,23 @@ class Pill:
             self._overlay.append((bx1 - S(16), hy,
                                   f"{sn['count']} session{'s' if sn['count'] != 1 else ''}  ·  {sn['active']} active",
                                   FAINT, self.f_row, "e"))
-        c.create_line(bx0 + S(12), byTop + head_h, bx1 - S(12), byTop + head_h, fill=PANEL2)
+        c.create_line(bx0 + S(12), byTop + head_h, bx1 - S(12), byTop + head_h, fill=LINE)
         y0 = byTop + head_h
         if not rows:
             c.create_text(bx0 + S(16), y0 + row_h / 2, text="No live sessions", anchor="w", fill=FAINT, font=self.f_row)
         for i, s in enumerate(rows):
             cy = y0 + i * row_h + row_h / 2
             if i:
-                c.create_line(bx0 + S(12), y0 + i * row_h, bx1 - S(12), y0 + i * row_h, fill=PANEL2)
+                c.create_line(bx0 + S(12), y0 + i * row_h, bx1 - S(12), y0 + i * row_h, fill=LINE)
             sst = s.get("state", "idle")
-            if highlight and (sst == "permission" or sst in FAIL):   # light up just this row
+            if sst == "permission" or sst in FAIL:           # light up just the row that needs you
                 if sst == "permission":
                     tint = lerp_color(PANEL, AMBER, 0.14 + 0.10 * (0.5 + 0.5 * math.sin(time.monotonic() * 3.2)))
                 else:
                     tint = lerp_color(PANEL, RED, 0.14)
-                c.create_polygon(rr_flat(bx0 + S(6), y0 + i * row_h + S(3), bx1 - S(6), y0 + (i + 1) * row_h - S(3), S(8)),
-                                 fill=tint, outline="", width=0, smooth=True)
+                self.fill_poly(rr_flat(bx0 + S(6), y0 + i * row_h + S(3), bx1 - S(6), y0 + (i + 1) * row_h - S(3), S(8)), tint)
+                c.create_line(bx0 + S(9), y0 + i * row_h + S(11), bx0 + S(9), y0 + (i + 1) * row_h - S(11),
+                              fill=AMBER if sst == "permission" else RED, width=max(2, S(3)), capstyle="round")
             row = (bx0 + S(6), y0 + i * row_h, bx1 - S(6), y0 + (i + 1) * row_h)
             self.row_rects.append(row)
             self.hits.append(row + ((lambda s=s: self.jump(s)),))   # click a session: open its window
@@ -2438,7 +2576,10 @@ class Pill:
                 tok = fmt_tok(s["tokens"]) + " tok"
                 rtext = (rtext + "  ·  " + tok) if rtext else tok
             rwid = self.f_row.measure(rtext)
-            c.create_text(bx1 - S(14), cy, text=rtext, anchor="e", fill=rc, font=self.f_row)
+            # the state carries the colour; time and tokens stay quiet beside it
+            word, sep, rest = rtext.partition("  ·  ")
+            c.create_text(bx1 - S(14), cy, text=rest, anchor="e", fill=DIM, font=self.f_row)
+            c.create_text(bx1 - S(14) - rwid, cy, text=word + sep, anchor="w", fill=rc, font=self.f_row)
             avail = (bx1 - S(14)) - (bx0 + S(36)) - rwid - S(14)
             nx = bx0 + S(36)
             kind = mascot_kind(s)
@@ -2458,10 +2599,11 @@ class Pill:
             if title and rest > S(40):
                 c.create_text(nx + self.f_rowb.measure(name) + S(8), cy, anchor="w", fill=FAINT,
                               font=self.f_row, text=fit(title, self.f_row, rest))
+        self._draw_row_hover()
         if not foot_h:                               # agent view: no settings footer
             return
         fy = byBot - foot_h / 2 - S(2)
-        c.create_line(bx0 + S(12), byBot - foot_h - S(2), bx1 - S(12), byBot - foot_h - S(2), fill=PANEL2)
+        c.create_line(bx0 + S(12), byBot - foot_h - S(2), bx1 - S(12), byBot - foot_h - S(2), fill=LINE)
         on = self.pref
         reset = lambda: (self.reset_position(), self.render())
         if self.f_icon:
@@ -2514,25 +2656,28 @@ class Pill:
             tog("dnd", "Do not disturb", ""),               # crescent moon
             tog("sound", "Sound", "", ""),            # speaker with waves / speaker muted
             ("", None, f"Theme: {'light' if light else 'dark'}", lambda: self.option("light")),  # half-filled sun
-            tog("privacy", "Hide tasks", ""),               # crossed-out eye
+            tog("privacy", "Hide tasks", "\uE72E", "\uE785"),               # padlock / open padlock
             tog("festive", "Festive", "", ""),        # filled star / outline star
             tog("peek", "Peek", ""),                        # side pane with an arrow
             tog("toasts", "Toasts", ""),                    # speech bubble
-            tog("notify", "Notify when an approval waits 30s", "\uEA8F", "\uE7ED"),   # bell / bell off
-            tog("updates", "Check for new versions (asks GitHub daily)", "\uE896"),   # download
+            tog("notify", "Approval alerts (30s)", "\uEA8F", "\uE7ED"),   # bell / bell off
+            tog("updates", "Daily GitHub update check", "\uE896"),   # download
         ]
         actions = [
             ("", None, "Reset position", reset),            # circular refresh arrow
             ("", None, "Quit", self.root.destroy),          # power symbol
         ]
-        bw, gap = S(30), S(14)                                    # click target per icon; gap before Reset/Quit
+        bw, gap = S(28), S(12)                                    # click target per icon; gap before Reset/Quit
         x = bx1 - S(10) - bw * len(actions)
         sep = x - gap / 2
         x0_t = x - gap - bw * len(toggles)
-        c.create_line(sep, fy - S(9), sep, fy + S(9), fill=PANEL2)
+        c.create_line(sep, fy - S(9), sep, fy + S(9), fill=LINE)
         for i, (g, v, label, cb) in enumerate(toggles + actions):
             ax = x0_t + i * bw + (gap if i >= len(toggles) else 0)
-            col = DIM if v is None else (ACCENT if v else FAINT)
+            col = ACCENT if v else DIM
+            if v:                                       # "on" is a filled chip, not just a colour
+                self.fill_poly(rr_flat(ax + S(2), fy - S(12), ax + bw - S(2), fy + S(12), S(7)),
+                               lerp_color(PANEL, ACCENT, 0.18))
             c.create_text(ax + bw / 2, fy, text=g, fill=col, font=self.f_icon)
             box = (ax, fy - S(14), ax + bw, fy + S(14))
             self.foot_btns.append(box + (g, RED if label == "Quit" else (ACCENT if v else TEXT), label))
@@ -2557,11 +2702,25 @@ class Pill:
                           fill=col, font=self.f_row, tags=tags)
             return
         x0, y0, x1, y1, g, col, label = self.foot_btns[self.foot_hover]
-        c.create_polygon(rr_flat(x0 + S(2), y0 + S(1), x1 - S(2), y1 - S(1), S(7)),
-                         fill=PANEL2, outline="", width=0, smooth=True, tags=tags)
+        self.fill_poly(rr_flat(x0 + S(2), y0 + S(2), x1 - S(2), y1 - S(2), S(7)), LINE, tags)
         c.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=g, fill=col, font=self.f_icon, tags=tags)
         c.create_text(lx, ly, text=fit(label, self.f_rowb, lw), anchor="w",
                       fill=TEXT, font=self.f_rowb, tags=tags)
+
+    def _draw_row_hover(self):
+        # The row under the cursor lifts a little. Sits just above the panel, below all row content.
+        c, S = self.c, self.S
+        c.delete("rowhover")
+        if self.row_hover is None or self.row_hover >= len(self.row_rects):
+            return
+        x0, y0, x1, y1 = self.row_rects[self.row_hover]
+        self.fill_poly(rr_flat(x0, y0 + S(3), x1, y1 - S(3), S(8)), PANEL2, "rowhover")
+        c.tag_raise("rowhover", "body")
+
+    def set_row_hover(self, idx):
+        if idx != self.row_hover:
+            self.row_hover = idx
+            self._draw_row_hover()
 
     def foot_hit(self, x, y):
         return next((i for i, b in enumerate(self.foot_btns) if b[0] <= x <= b[2] and b[1] <= y <= b[3]), None)
@@ -2590,7 +2749,7 @@ class Pill:
         if pin is not None:
             self.pinned = pin
         self.expanded = want
-        self.foot_hover = None             # stale footer hover from the last time it was open
+        self.foot_hover = self.row_hover = None    # stale hover from the last time it was open
         if not want:
             self.filter_provider = None
         if want:
@@ -2699,7 +2858,7 @@ class Pill:
         if self.hidden:
             delay = 220
         elif active_anim:
-            delay = 33
+            delay = 33 if not festive_anim or pops or self.anim_running or self.easing else 50   # (snow costs more)
         elif festive_anim:
             delay = 66
         else:
@@ -2868,6 +3027,7 @@ class Pill:
     def on_leave(self, _):
         self.hide_tip()
         self.set_foot_hover(None)
+        self.set_row_hover(None)
         if self.hover_job:
             self.root.after_cancel(self.hover_job)
             self.hover_job = None
@@ -2878,8 +3038,10 @@ class Pill:
     def on_hover(self, e):
         # footer icons: show the label of the one under the cursor (any dock mode)
         self.set_foot_hover(self.foot_hit(e.x, e.y) if self.expanded and not self.press else None)
-        over_row = self.expanded and any(x0 <= e.x <= x1 and y0 <= e.y <= y1 for x0, y0, x1, y1 in self.row_rects)
-        want = "hand2" if over_row else ""
+        row = next((i for i, (x0, y0, x1, y1) in enumerate(self.row_rects)
+                    if x0 <= e.x <= x1 and y0 <= e.y <= y1), None) if self.expanded and not self.press else None
+        self.set_row_hover(row)
+        want = "hand2" if row is not None else ""
         if self.c.cget("cursor") != want:
             self.c.config(cursor=want)
         if self.prefs.get("dock") != "right" or self.expanded or self.press or self.peeked:
@@ -2960,10 +3122,10 @@ class Pill:
         c.config(width=W, height=H)
         body_r = W - arrow
         tip_polys = [rr_flat(0, 0, body_r, H, S(10)), None]
-        c.create_polygon(tip_polys[0], fill=PANEL2, outline="", width=0, smooth=True)
+        self.solid(c, tip_polys[0], PANEL2, True, self.tip_back)
         ay = max(S(14), min(cy - y, H - S(14)))     # little arrow pointing at the slot
         tip_polys[1] = [body_r - S(2), ay - arrow, W - S(1), ay, body_r - S(2), ay + arrow]
-        c.create_polygon(tip_polys[1], fill=PANEL2, width=0)
+        c.create_polygon(tip_polys[1], fill=PANEL2, outline="", width=0)
         ty = pad
         for txt, f, col, gap in lines:
             ty += gap
@@ -2977,7 +3139,7 @@ class Pill:
                 style = user32.GetWindowLongW(h, GWL_EXSTYLE)
                 user32.SetWindowLongW(h, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
         self.tip.update_idletasks()
-        self.tip_back.place(user32.GetParent(self.tip.winfo_id()), x, y, tip_polys, PANEL2, self.area(), self.k)
+        self.tip_back.place(user32.GetParent(self.tip.winfo_id()), x, y, tip_polys, PANEL2, self.area(), self.k, edge=EDGE)
         self.tip_for = prov
 
     # -- done toast: "Codex finished / storefront · 2m 10s" for TOAST_MS, click to dismiss.
@@ -3048,11 +3210,16 @@ class Pill:
         c.delete("all")
         c.config(width=W, height=H)
         toast_poly = rr_flat(0, 0, W, H, S(12))
-        c.create_polygon(toast_poly, fill=PANEL2, outline="", width=0, smooth=True)
+        self.solid(c, toast_poly, PANEL2, True, self.toast_back)
         icx, icy = pad + ir, H / 2                  # green check badge (static: no per-frame redraw)
-        c.create_oval(icx - ir, icy - ir, icx + ir, icy + ir, fill=OK, width=0)
-        c.create_line(icx - ir * 0.45, icy + ir * 0.02, icx - ir * 0.1, icy + ir * 0.38, icx + ir * 0.5, icy - ir * 0.32,
-                      fill=PANEL2, width=max(2, S(2)), capstyle="round", joinstyle="round")
+
+        def badge():
+            self.c.create_oval(icx - ir, icy - ir, icx + ir, icy + ir, fill=OK, width=0)
+            self.c.create_line(icx - ir * 0.45, icy + ir * 0.02, icx - ir * 0.1, icy + ir * 0.38,
+                               icx + ir * 0.5, icy - ir * 0.32,
+                               fill=PANEL2, width=max(2, S(2)), capstyle="round", joinstyle="round")
+        self.smooth(badge, canvas=c)
+        self._toast_img = self._held[-1] if self._held else None    # outlives the pill's own redraws
         ty = (H - th) / 2
         for txt, f, col, gap in lines:
             ty += gap
@@ -3066,7 +3233,7 @@ class Pill:
         else:
             self.toast.deiconify()
         self.toast_back.place(self.toast_hwnd or user32.GetParent(self.toast.winfo_id()), x, y,
-                              [toast_poly], PANEL2, self.area(), self.k)
+                              [toast_poly], PANEL2, self.area(), self.k, edge=EDGE)
 
     def _toast_xy(self, W, H, prov):
         # Side dock: to the LEFT of the dock, centred on that agent's slot (else the dock's centre).
@@ -3219,8 +3386,8 @@ class Pill:
             return self.note[0], AMBER
         ms, n = self.waits()
         if n:
-            return f"Waited on you {fmt_dur(ms // 1000) or 'under 1s'} today  ·  {n}×", FAINT
-        return "Click a session to open its window", FAINT
+            return f"Agents waited {fmt_dur(ms // 1000) or 'under 1s'} today", FAINT
+        return "Click a session to open it", FAINT
 
     # -- the app: tray menu, dashboard server, phone view, alerts, start with Windows
     def start_server(self, restart=False):

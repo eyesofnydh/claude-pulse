@@ -15,14 +15,14 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23111b20'/%3E%3Cpath d='M4 17h6l4-11 5 20 4-9h5' stroke='%236aefc4' stroke-width='3' fill='none'/%3E%3C/svg%3E">
 <style>
 :root{
-  color-scheme:dark;--bg:#0a0c11;--surface:#14171eee;--raised:#1d212b;--ink:#f3f5fa;--muted:#a2aabc;
-  --sub:#9099ae;--edge:#ffffff16;--subtle:#ffffff09;--accent:#6fe8c3;--violet:#b3a3ff;
+  color-scheme:dark;--bg:#0a0c11;--surface:#161a22;--raised:#232834;--ink:#f3f5fa;--muted:#adb5c6;
+  --sub:#98a1b5;--edge:#ffffff2b;--subtle:#ffffff0e;--accent:#6fe8c3;--violet:#b3a3ff;
   --warm:#ffc77e;--orange:#f79471;--blue:#83b8ff;--red:#ff6b6b;--tint:#173a36;--hero:#112629;
-  --shadow:0 16px 48px #0002;--mono:"Cascadia Mono",Consolas,monospace
+  --shadow:0 1px 0 #ffffff12 inset,0 2px 4px #0005,0 16px 40px #0005;--mono:"Cascadia Mono",Consolas,monospace
 }
-[data-theme=light]{color-scheme:light;--bg:#f0f3f6;--surface:#ffffffeb;--raised:#fff;--ink:#172129;--muted:#4b5b70;
-  --sub:#596579;--edge:#17263520;--subtle:#2343520a;--accent:#08785c;--violet:#6750ba;
-  --warm:#985806;--orange:#ae4624;--blue:#2c63b4;--red:#c0392b;--tint:#dcf5eb;--hero:#d8f4ec;--shadow:0 10px 32px #12233709}
+[data-theme=light]{color-scheme:light;--bg:#e9eef2;--surface:#fff;--raised:#fff;--ink:#172129;--muted:#4b5b70;
+  --sub:#596579;--edge:#17263538;--subtle:#23435212;--accent:#08785c;--violet:#6750ba;
+  --warm:#985806;--orange:#ae4624;--blue:#2c63b4;--red:#c0392b;--tint:#dcf5eb;--hero:#d8f4ec;--shadow:0 1px 2px #12233714,0 8px 24px #12233714}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;min-height:100vh;background:radial-gradient(65% 470px at 15% 0%,color-mix(in srgb,var(--accent) 5%,transparent),transparent),var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
@@ -44,6 +44,7 @@ header .wrap{height:78px;display:flex;align-items:center;gap:14px}
 .logo{gap:11px;font-size:23px;letter-spacing:-1px;font-weight:660;line-height:1}.logo svg{color:var(--accent);width:36px}
 nav{margin-left:auto;gap:4px!important}
 .ctl{width:36px;height:36px;border-radius:10px;color:var(--muted)}
+nav .ctl{border:1px solid var(--edge);background:var(--subtle)}nav .ctl:hover{color:var(--ink);border-color:var(--sub)}
 .ctl[aria-pressed=true],.ctl.chosen{color:var(--accent);background:var(--tint)}
 .mode{height:34px;font-size:12px;font-weight:550;gap:8px;border-radius:40px;border:1px solid var(--edge);padding:0 13px;margin-right:12px;color:var(--accent)}
 .mode:before,.status:before{content:"";width:6px;height:6px;border-radius:99px;background:currentColor}
@@ -51,7 +52,7 @@ nav{margin-left:auto;gap:4px!important}
 .headline{margin:34px 0 21px;gap:15px}
 .tabs{padding:4px;background:var(--subtle);border-radius:12px;border:1px solid var(--edge);gap:3px}
 .tabs button{border-radius:8px;padding:7px 14px;color:var(--muted);font-size:13px;font-weight:530}
-.tabs .icon{width:15px;height:15px}.tabs button[aria-pressed=true]{color:var(--ink);background:var(--raised);box-shadow:0 1px 4px #0002}
+.tabs .icon{width:15px;height:15px}.tabs button[aria-pressed=true]{color:var(--ink);background:var(--raised);box-shadow:0 0 0 1px var(--edge),0 1px 4px #0003}
 .card{background:var(--surface);border:1px solid var(--edge);border-radius:21px;box-shadow:var(--shadow)}
 .upper{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(320px,1fr);gap:18px}
 .focus,.usage{padding:26px 28px;position:relative;min-width:0}
@@ -98,9 +99,9 @@ option{background:var(--raised);color:var(--ink)}
 .row+.row{border-top:1px solid var(--edge)}
 .row:hover,.row.pinned{background:var(--subtle)}
 .row.pinned{box-shadow:inset 3px 0 0 var(--accent)}
-.agentBadge{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:color-mix(in srgb,var(--agent) 10%,transparent);flex:none}
+.agentBadge{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:color-mix(in srgb,var(--agent) 14%,transparent);border:1px solid color-mix(in srgb,var(--agent) 30%,transparent);flex:none}
 .project{gap:13px;min-width:0}.project b{font-weight:580;font-size:15px}.project .sub{margin-top:2px}
-.status{font-size:12px;font-weight:550;color:var(--tone);background:color-mix(in srgb,var(--tone) 9%,transparent);border-radius:8px;padding:5px 9px;justify-self:start;gap:7px}
+.status{font-size:12px;font-weight:550;color:var(--tone);background:color-mix(in srgb,var(--tone) 9%,transparent);border:1px solid color-mix(in srgb,var(--tone) 32%,transparent);border-radius:8px;padding:4px 9px;justify-self:start;gap:7px}
 [data-state=thinking]{--tone:var(--violet)}[data-state=tool]{--tone:var(--accent)}[data-state=permission]{--tone:var(--warm)}
 [data-state=stuck]{--tone:var(--warm)}[data-state=done]{--tone:var(--blue)}[data-state=idle]{--tone:var(--muted)}[data-state=error]{--tone:var(--red)}
 #connected[hidden],#alert[hidden]{display:none}
@@ -120,8 +121,8 @@ footer .icon{width:15px;height:15px}
 .track{background:var(--edge);height:7px;border-radius:20px;overflow:hidden}.track i{height:100%;display:block;background:var(--agent)}
 #details p{margin-top:18px}
 #island{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:11px;max-width:94vw;
- border:1px solid color-mix(in srgb,var(--tone) 25%,var(--edge));background:color-mix(in srgb,var(--raised) 82%,transparent);
- backdrop-filter:blur(24px) saturate(170%);border-radius:30px;box-shadow:0 12px 35px #0003,0 2px 5px #0001;
+ border:1px solid color-mix(in srgb,var(--tone) 55%,var(--edge));background:color-mix(in srgb,var(--raised) 94%,transparent);
+ backdrop-filter:blur(24px) saturate(170%);border-radius:30px;box-shadow:0 12px 35px #0006,0 2px 6px #0003;
  height:50px;padding:0 17px;z-index:3;touch-action:none;user-select:none;cursor:grab;font-size:13px;font-weight:540}
 #island:active{cursor:grabbing}#miniLabel{max-width:min(260px,48vw)}#miniTime{font-size:12px;color:var(--muted)}
 #island.compact{width:50px;padding:0}

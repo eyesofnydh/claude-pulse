@@ -1,0 +1,15 @@
+Watchwick — a local activity monitor for Claude Code, Codex, and Gemini CLI. It watches your coding-agent sessions and surfaces their status in a floating pill, a web dashboard, and a tray.
+
+## New in 0.4.0
+
+- **Sharper pill:** smooth, anti-aliased mascots, icons and corners, a visible rim on any background, and only the session that needs you lights up in the open list.
+- **Session count:** the collapsed pill now says how many sessions there are ("4 sessions") when it's following one of several.
+- **Opt-in update check (off by default):** turn it on from the pill's footer and Watchwick checks GitHub once a day, showing a tray popup when a newer version is available. It's the app's only outbound request, sends nothing about you or your work, and stays silent when off.
+
+## Install (Windows)
+
+1. Download **Watchwick-Setup-0.4.0.exe** below and run it.
+2. It's unsigned, so Windows SmartScreen will warn you — click **More info → Run anyway**. Your antivirus may also flag it briefly; that's expected for a new unsigned binary.
+3. The installer adds a Start-menu entry, an uninstaller, and optional autostart + agent hooks.
+
+MIT licensed.
