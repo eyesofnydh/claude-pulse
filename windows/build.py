@@ -1,13 +1,14 @@
 """Build the Watchwick Windows app.
 
     python -m venv build\\venv
-    build\\venv\\Scripts\\pip install pyinstaller
+    build\\venv\\Scripts\\pip install pyinstaller pillow
     build\\venv\\Scripts\\python windows\\build.py
 
 Makes dist\\Watchwick\\ (the app: Watchwick.exe, watchwick-chain.exe and the JavaScript
 side it runs), then dist\\Watchwick-Setup-<version>.exe when Inno Setup 6 is installed.
 --no-installer skips that step.
 """
+import glob
 import json
 import os
 import shutil
@@ -64,8 +65,9 @@ def main():
         sys.exit("Node.js is needed to draw the icon (and by the app itself).")
     try:
         import PyInstaller  # noqa: F401
-    except ImportError:
-        sys.exit("PyInstaller is missing. Run: build\\venv\\Scripts\\pip install pyinstaller")
+        import PIL  # noqa: F401  (without it the widget falls back to rough, jagged drawing)
+    except ImportError as e:
+        sys.exit(f"{e.name} is missing. Run: build\\venv\\Scripts\\pip install pyinstaller pillow")
 
     step(f"Watchwick {v}: icon and version details")
     subprocess.run([node, os.path.join(ROOT, "core", "icon.js"), os.path.join(ROOT, "windows", "watchwick.ico")], check=True)
@@ -75,6 +77,9 @@ def main():
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN",
                     "--distpath", DIST, "--workpath", os.path.join(BUILD, "pyinstaller"),
                     os.path.join(ROOT, "windows", "watchwick.spec")], check=True)
+
+    if not glob.glob(os.path.join(APP, "_internal", "PIL", "_imaging.*.pyd")):
+        sys.exit("Pillow did not make it into the app, so the widget would look jagged. Build stopped.")
 
     step("Hooks, dashboard and light")
     skip = shutil.ignore_patterns("__pycache__", "*.pyc", "*.tmp")

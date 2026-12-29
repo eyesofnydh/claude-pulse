@@ -173,7 +173,7 @@ class Phone {
 
 // What a phone sees of a session (see publicState in serve.js for the computer's view).
 function phoneState(s) {
-  return { ...s, name: "", label: s.label === "Interrupted" ? s.label : "" };
+  return { ...s, name: "", word: "", label: s.label === "Interrupted" ? s.label : "" };
 }
 
 module.exports = { Phone, phoneState, addresses, isLanAddress, isLoopback, cookies, COOKIE, FILE, PAIR_TTL_MS };

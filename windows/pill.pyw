@@ -112,6 +112,35 @@ def mascot_kind(s):
     return p if p in ("claude", "codex", "gemini") else None
 
 
+# One word (short enough for the side bar) for what a busy agent is doing, by tool name (as in
+# hooks/update.js). Codex sessions read from its own logs have no tool name, only one of
+# codex_monitor's fixed labels.
+TOOL_WORDS = {name: word for word, names in {
+    "Reading": "Read read_file list_directory",
+    "Finding": "Grep Glob grep glob search_file_content WebSearch WebFetch web_fetch google_web_search",
+    "Editing": "Edit Write MultiEdit NotebookEdit apply_patch replace write_file",
+    "Running": "Bash PowerShell shell shell_command exec_command run_shell_command"}.items() for name in names.split()}
+LABEL_WORDS = {"Reading files": "Reading", "Searching": "Finding", "Searching web": "Finding",
+               "Editing files": "Editing", "Running command": "Running"}
+
+
+def tool_word(s):
+    return (TOOL_WORDS.get(s["tool"]) if s.get("tool") else LABEL_WORDS.get(s.get("label"))) or "Working"
+
+
+# Side dock session dots, most important first: (state, dark-theme colour, light-theme colour).
+DOTS = (("ask", "#ff9a3d", "#d95f00"), ("failed", "#ff6b6b", "#c4281c"), ("new", "#4fd18b", "#16884a"),
+        ("busy", "#ffd166", "#c99400"), ("idle", "#6b7280", "#a89e8c"))
+DOT_RANK = {kind: i for i, (kind, _, _) in enumerate(DOTS)}
+
+
+def dot_kind(s, unseen):
+    st = s.get("state")
+    if st == "permission" or (st in BUSY and s.get("stuck")):
+        return "ask"
+    return "failed" if st in FAIL else "busy" if st in BUSY else "new" if s.get("sessionId") in unseen else "idle"
+
+
 def prov_color(s):
     return {"codex": OK, "gemini": AMBER}.get(s.get("provider"), ACCENT)
 
@@ -130,6 +159,7 @@ KEY = "#010203"  # transparent colour key: pixels this colour are see-through an
 STALE_SEC = 900
 PERMISSION_STALE_SEC = 7200
 HIDE_IDLE_AFTER_SEC = 900
+UNSEEN_SEC = 3600       # a finished session you haven't looked at yet stays listed this long
 PRIORITY = {"permission": 3, "error": 1, "failed": 1, "tool": 2, "thinking": 2, "waiting": 1, "idle": 0, "done": 0}
 BUSY = ("tool", "thinking")
 FAIL = ("error", "failed")
@@ -247,7 +277,7 @@ def effective(s, t):
     return s
 
 
-def snapshot(extra=()):
+def snapshot(extra=(), unseen=()):
     t = now()
     sessions = merge_sessions([*load(), *extra])
     alls = sorted((annotate(s, t) for s in sessions), key=lambda s: (pri(s), s.get("ts", 0)), reverse=True)
@@ -256,7 +286,8 @@ def snapshot(extra=()):
         return s.get("state") not in ("permission", "thinking", "tool")
 
     shown = [s for s in alls if not (s.get("entrypoint") == "claude-desktop" and not s.get("started") and resting(s))]
-    visible = [s for s in shown if not (resting(s) and t - s.get("ts", 0) > HIDE_IDLE_AFTER_SEC)]
+    visible = [s for s in shown if not (resting(s) and t - s.get("ts", 0) >
+                                        (UNSEEN_SEC if s.get("sessionId") in unseen else HIDE_IDLE_AFTER_SEC))]
     if not visible and shown:
         visible = [max(shown, key=lambda s: s.get("ts", 0))]
     # Count only visible sessions, as core/state.js snapshot() does.
@@ -303,6 +334,11 @@ def clip(s, n):
 # Toggles that are ON until the user turns them off (a missing key means "on"). Every place
 # that reads or flips one of these must use the same default — see Pill.pref().
 DEFAULT_ON = {"peek", "toasts"}
+SIZES = (("S", 0.88), ("M", 1.0), ("L", 1.25))      # "Pill size" in settings, on top of the display scaling
+
+# The welcome tour: what each session dot means (same colours as DOTS).
+TOUR_DOTS = (("busy", "Working"), ("ask", "Needs you"), ("new", "Finished, and you haven't looked yet"),
+             ("failed", "Failed"), ("idle", "Idle"))
 
 
 def load_prefs():
@@ -681,6 +717,9 @@ user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
 # Side dock timings: slot height changes ease over SIDE_EASE seconds (ease-out); after
 # PEEK_AFTER seconds with nothing needing a look (and no mouse on it) the panel tucks into a sliver.
 SIDE_EASE = 0.15
+WORD_HOLD = 1.0         # a side dock activity word stays up at least this long, then
+WORD_FADE = 0.24        # the next one fades in over this
+POP_SEC = 0.9           # the "done" moment: green glow and a small hop
 PEEK_AFTER = 20.0
 
 
@@ -1371,7 +1410,7 @@ class Pill:
         r.configure(bg=KEY)
         r.attributes("-topmost", True)
         r.attributes("-transparentcolor", KEY)
-        self.k = r.winfo_fpixels("1i") / 96.0
+        self.dpi_k = r.winfo_fpixels("1i") / 96.0
         r.tk.call("tk", "scaling", r.winfo_fpixels("1i") / 72.0)   # render text at true DPI (crisp)
 
         self.c = tk.Canvas(r, bg=KEY, highlightthickness=0, bd=0)
@@ -1388,6 +1427,7 @@ class Pill:
         self.f_icon = tkfont.Font(family=icon_fam, size=11) if icon_fam else None
 
         self.prefs = load_prefs()
+        self.apply_size()
         if "festive" not in self.prefs:      # auto-on through December; a saved value always wins
             self.prefs["festive"] = time.localtime().tm_mon == 12
         self.apply_theme()
@@ -1428,11 +1468,19 @@ class Pill:
         self.toast_job = None
         self.toast_n = 0               # completions folded into the card while it is up
         self.toast_s = None            # the latest finished session it describes
+        self.tour = None               # welcome tour card (lazy Toplevel)
+        self.tour_step = None if self.prefs.get("toured") else 0    # which card is up, None when it isn't running
+        self.tour_key = None           # what the card on screen was drawn for, None while it is hidden
+        self.tour_hits = []
+        self.tour_back = Backdrop()    # ... under the tour card
         self.anim_running = False
         self.peeked = False            # side dock: tucked into a thin sliver at the edge (peek mode)
         self.calm_t = time.monotonic() # side dock: last moment it had a reason to stay fully shown
         self.slot_anim = {}            # side dock: provider -> [from_h, to_h, t0], eased slot heights
         self.ghosts = {}               # side dock: provider -> (session, index) of a slot shrinking away
+        self.words = {}                # side dock: agent -> [word, shown since, word before it]
+        self.unseen = set()            # side dock: finished sessions not looked at yet (green dots)
+        self.unsettled = False         # the last frame was mid-animation: draw one more
         self.last_slots = []           # side dock: slots drawn last time (to know where a ghost was)
         self.side_prev = False         # was the last render the collapsed side panel? (else heights snap)
         self.easing = False            # a side slot height ease is in progress (tick runs at 33 ms)
@@ -1471,6 +1519,7 @@ class Pill:
         self._update_info = None       # (tag, download_page) when a newer release was found, else None
         self.wait_check_t = 0.0        # last time open approvals were checked against the foreground
         self.note = None               # (text, until) short message in the footer, e.g. a failed jump
+        self.row_hints = []            # settings page: what each row does, shown while hovering it
         self.row_rects = []            # expanded list: (x0, y0, x1, y1) per session row, for the hand cursor
         self._waits = (0.0, (0, 0))    # (checked at, waits_today()) — read from disk every few seconds
         r.bind("<Destroy>", lambda e: self.notifier.close() if e.widget is r else None)
@@ -1488,7 +1537,7 @@ class Pill:
         self.render()
         r.update_idletasks()
         self.apply_style()
-        self.monitor.start(snapshot)
+        self.monitor.start(lambda extra: snapshot(extra, self.unseen))
         threading.Thread(target=self._hotkey_loop, daemon=True).start()
         r.after(60, self.tick)
         r.after(2000, self.keep_top)
@@ -1496,6 +1545,31 @@ class Pill:
     # -- sizes in physical pixels
     def S(self, v):
         return int(round(v * self.k))
+
+    def T(self, v):
+        # like S, for the side bar's text and the room it needs: never below medium, or it is too small to read
+        return int(round(v * max(self.k, self.dpi_k)))
+
+    def apply_size(self):
+        self.k = self.dpi_k * dict(SIZES)[self.size()]
+        for font, pt in ((self.f_big, 12), (self.f_meta, 9), (self.f_tiny, 8), (self.f_row, 9),
+                         (self.f_rowb, 9), (self.f_icon, 11)):
+            if font:
+                k = max(self.k, self.dpi_k) if font is self.f_tiny else self.k      # (see T)
+                font.configure(size=-round(pt * k * 96 / 72))    # negative: pixels, so in-between sizes work
+
+    def size(self):
+        v = self.prefs.get("size")
+        return v if v in ("S", "M", "L") else "M"
+
+    def set_size(self, v):
+        self.prefs["size"] = v
+        save_prefs(self.prefs)
+        self.hide_tip()
+        self.hide_toast()
+        self.apply_size()
+        self.row_hover = None                  # the rows moved from under the cursor
+        self.render()
 
     def hwnd(self):
         return user32.GetParent(self.root.winfo_id())
@@ -1591,9 +1665,9 @@ class Pill:
         if not pt or self.pref("calm"):
             return 0.0
         e = time.monotonic() - pt
-        if e >= 0.6:
+        if e >= POP_SEC:
             return 0.0
-        return 1.0 - e / 0.6
+        return 1.0 - e / POP_SEC
 
     # -- what to say: a dim detail line (top) and a bold state word (bottom)
     def describe(self):
@@ -1630,7 +1704,19 @@ class Pill:
 
     def mascot_fn(self, kind):
         fn = {"codex": self.draw_codex, "gemini": self.draw_gemini}.get(kind, self.draw_claude)
-        return lambda *args: self.smooth(fn, *args)
+        color = {"codex": "#8fd0ff", "gemini": "#e0a8ff"}.get(kind, "#ffc45c")
+
+        def draw(cx, cy, r, st, festive, behind=None, pop=0.0):
+            # `pop` runs 1 -> 0 as a task finishes: two little hops in a green glow
+            # `behind`: the colour under the mascot, to blend a glow into; None for no glow
+            if behind:
+                pulse = 0.5 + 0.5 * math.sin(self.clock() * 3.2) if st in ATTENTION else 0
+                self.smooth(self._halo, cx, cy, r, HOLLY if pop else AMBER if st == "permission" else
+                            RED if st in FAIL else color, behind, math.sin(pop * math.pi) ** 0.5 if pop else pulse)
+            if pop:
+                cy -= self.S(5) * pop * abs(math.sin((1 - pop) * 2 * math.pi))
+            self.smooth(fn, cx, cy, r, st, festive)
+        return draw
 
     def smooth(self, draw, *args, canvas=None):
         # Run draw(*args), which paints on self.c, with anti-aliased edges. Without Pillow it
@@ -1700,7 +1786,7 @@ class Pill:
             rr = r * 0.5
             c.create_oval(cx - rr, cy - rr, cx + rr, cy + rr, tags="motion", outline=FAINT, width=max(1, S(1.6)))
 
-    def draw_claude(self, cx, cy, r, st="idle", festive=False, glow=False):
+    def draw_claude(self, cx, cy, r, st="idle", festive=False):
         # "Clawd" — the pixel mascot: clay block body, two tall eyes, little legs and stubby arms.
         # Reacts to state: blinks on a timer, glances toward the alert when approval is pending, and
         # wears a tiny santa hat in festive mode. Tagged "motion" so it rides the per-frame redraw.
@@ -1710,8 +1796,6 @@ class Pill:
         bw, bh = r * 1.2, r * 0.82
         t = max(1.0, r * 0.3)                               # limb thickness
         tn = self.clock()
-        if glow:                                            # warm halo behind the focal mascot
-            self._halo(cx, cy, r, "#ff9a5a", glow)
         c.create_rectangle(cx - bw - t * 1.2, cyc - r * 0.2, cx - bw + 1, cyc - r * 0.2 + t, fill=clay, width=0, tags="motion")  # left arm
         c.create_rectangle(cx + bw - 1, cyc + r * 0.1, cx + bw + t * 1.2, cyc + r * 0.1 + t, fill=clay, width=0, tags="motion")  # right arm
         span, n = bw * 1.5, 4                               # legs
@@ -1737,14 +1821,16 @@ class Pill:
         if festive:
             self._santa_hat(cx, cyc - bh, bw, r)
 
-    def _halo(self, cx, cy, r, color, behind):
-        # soft pulsing glow behind the focal mascot: thin rings, brighter inward,
-        # starting from the colour already behind it
-        pulse = round((0.5 + 0.5 * math.sin(self.clock() * 2.4)) * 8) / 8
-        for i in range(12):
-            gr = r * (1.75 - 0.09 * i) * (0.94 + 0.06 * pulse)
+    def _halo(self, cx, cy, r, color, behind, pulse):
+        # Soft glow behind a mascot, blended from the colour already there. It breathes while the
+        # agent is busy or needs you, and stays faint and still (pulse 0) otherwise.
+        pulse = round(pulse * 16) / 16
+        peak = 0.12 + 0.5 * pulse
+        for i in range(14):
+            f = (i + 1) / 14                                # 0 at the rim, 1 in the middle
+            gr = r * (1.7 - 0.9 * f) * (0.9 + 0.1 * pulse)     # (stays clear of the words below)
             self.c.create_oval(cx - gr, cy - gr, cx + gr, cy + gr,
-                               fill=lerp_color(behind, color, 0.018 * (i + 1)), width=0, tags="motion")
+                               fill=lerp_color(behind, color, peak * f * f * (3 - 2 * f)), width=0, tags="motion")
 
     def _santa_hat(self, cx, by, bw, r):
         # tiny santa hat sitting on a mascot whose head top is at y=by and half-width is bw
@@ -1757,15 +1843,13 @@ class Pill:
         pr = t * 0.8
         c.create_oval(tipx - pr, tipy - pr, tipx + pr, tipy + pr, fill="#ffffff", width=0, tags="motion")
 
-    def draw_codex(self, cx, cy, r, st="idle", festive=False, glow=False):
+    def draw_codex(self, cx, cy, r, st="idle", festive=False):
         # "Cody" — an original little terminal-bot for Codex sessions (not OpenAI's logo): a blue
         # case with a dark screen face, two blinking eyes, a typing cursor for a mouth and an
         # antenna whose tip lights up while it works. Blocky like Clawd so the two read as a pair.
         c, S = self.c, self.S
         case, screen, ink = "#4a7dff", "#0d1424", "#e8f0ff"
         tn = self.clock()
-        if glow:                                            # cool halo behind the focal mascot
-            self._halo(cx, cy, r, "#6f9bff", glow)
         bw, bh = r * 1.15, r * 0.82                         # case half-width / half-height
         cyc = cy + r * 0.14                                 # drop a touch: the antenna sits above
         k = max(1.0, r * 0.22)                              # chamfered (pixel-rounded) corners
@@ -1822,15 +1906,13 @@ class Pill:
                 tip = "#8ea6d8"
             c.create_oval(cx - tr, y0 - ah - tr, cx + tr, y0 - ah + tr, fill=tip, width=0, tags="motion")
 
-    def draw_gemini(self, cx, cy, r, st="idle", festive=False, glow=False):
+    def draw_gemini(self, cx, cy, r, st="idle", festive=False):
         # "Gem" — an original faceted-gem buddy for Gemini sessions (not Google's logo): a violet
         # cut gem with a pale crown, two tall eyes, stubby feet and a glint that sweeps across the
         # crown while it works. Same blocky family as Clawd and Cody.
         c, S = self.c, self.S
         body, crown, shade, dark = "#8b6cf0", "#c4b3ff", "#6a4fd1", "#141414"
         tn = self.clock()
-        if glow:                                            # violet halo behind the focal mascot
-            self._halo(cx, cy, r, "#a98bff", glow)
         w = r * 1.2                                         # half-width at the girdle
         ty, gy, by = cy - r * 0.85, cy - r * 0.3, cy + r * 0.85   # table / girdle / bottom
         fw, ft = max(1.0, r * 0.3), max(1.0, r * 0.28)      # feet
@@ -2158,7 +2240,7 @@ class Pill:
                 bx0, bx1, byTop, byBot = 0, W, ear, ear + bodyH
                 self.easing = False
             else:
-                bodyW, rb = S(54), S(18)
+                bodyW, rb = self.T(54), S(18)
                 # Heights snap (no ease) on the first collapsed frame after the list, the sliver or
                 # the capsule, so opening/closing stays an instant snap; after that they ease.
                 side_rows, bodyH, bodyH_max, bodyH_fin = self.side_layout(slots, snap=not self.side_prev or peek or self.pref("calm"))
@@ -2210,16 +2292,20 @@ class Pill:
 
         # A permission in focus → bypass the layout cache so the amber glow keeps pulsing.
         pops = any(self.pop_progress(s.get("sessionId")) > 0 for s in self.snap["visible"]) or st == "permission"
+        words = [self.side_word(s) for s, _ in slots]
+        fading = any(w[2] < 1 for w in words)
+        self.unsettled = fading or any(self.pop_progress(s.get("sessionId")) > 0 for s in self.snap["visible"])
         layout = (geom, st, word, detail, expanded, self.offset, repr(self.prefs), docked, self.dock_hint,
                   agent_view, page, self.autostart, () if page else tuple(s.get("sessionId") for s in rows),
                   self.snap["t"] if (expanded or side_dock) else 0,   # side slots show elapsed time
                   self.snap["count"], self.snap["active"],
                   # the notch's mini mascots carry their agent's state in their cached args
-                  tuple((s.get("provider"), s.get("state")) for s in self.other_agents()))
+                  tuple((s.get("provider"), s.get("state")) for s in self.other_agents()),
+                  tuple(w[1] for w in words), tuple(tuple(self.agent_dots(s.get("provider", "claude"))) for s, _ in slots))
         # A side height ease also bypasses it: the window size is fixed during the ease, so the
         # cache key alone would freeze the panel at its first eased frame.
         # (and a backdrop that isn't up yet, e.g. right after the widget was shown again, forces a full draw)
-        if (not pops and not self.anim_running and not self.easing and layout == getattr(self, "layout", None)
+        if (not pops and not fading and not self.anim_running and not self.easing and layout == getattr(self, "layout", None)
                 and (self.back.shown or not self.back.hwnd)):
             c.delete("motion")
             if fest_layer:
@@ -2235,7 +2321,7 @@ class Pill:
             if fest_layer:
                 self._festive_front()         # snow / snowman in front
             return
-        self.layout = None if (pops or self.anim_running or self.easing) else layout
+        self.layout = None if (pops or fading or self.anim_running or self.easing) else layout
         self.moving, self._mascots, self._eq, self._overlay = [], [], None, []
         self._held = []
         c.delete("all")
@@ -2324,6 +2410,35 @@ class Pill:
             return [({"state": "idle", "provider": "claude"}, 0)]
         return [(by[p][0], len(by[p])) for p in order]
 
+    def agent_sessions(self, prov):
+        # an agent's sessions in the order of its dots, as (dot kind, session)
+        return sorted(((dot_kind(s, self.unseen), s) for s in self.snap["visible"]
+                       if s.get("provider", "claude") == prov), key=lambda d: DOT_RANK[d[0]])
+
+    def agent_dots(self, prov):
+        # one dot per session; a lone session only gets one while its result is unseen
+        kinds = [k for k, _ in self.agent_sessions(prov)]
+        return kinds if len(kinds) > 1 or "new" in kinds else []
+
+    def mark_seen(self):
+        # opening an agent's list (or the full one) counts as having seen what finished
+        self.unseen -= {s.get("sessionId") for s in self.snap["visible"]
+                        if self.filter_provider in (None, s.get("provider", "claude"))}
+
+    def _draw_dots(self, x, cy, kinds, behind):
+        S, light = self.S, bool(self.prefs.get("light"))
+        shown = kinds[:3]
+        r, step = (S(3), S(8)) if len(kinds) <= 3 else (2.7 * self.k, 6.5 * self.k)
+        y = cy - step * (len(shown) - 1) / 2 - (S(5) if len(kinds) > 3 else 0)       # (room for "+2")
+        for kind in shown:
+            col = DOTS[DOT_RANK[kind]][2 if light else 1]
+            rr = r + S(1) if kind == "ask" else r - S(0.5) if kind == "idle" else r
+            if kind == "busy":                          # breathes, so it never looks finished
+                pulse = round((0.5 + 0.5 * math.sin(self.clock() * 3.2)) * 8) / 8
+                col = lerp_color(behind, col, 0.45 + 0.55 * pulse)
+            self.c.create_oval(x - rr, y - rr, x + rr, y + rr, fill=col, width=0, tags="motion")
+            y += step
+
     def slot_loud(self, s):
         # A slot shows its state word only while it matters: working, waiting on you, failed,
         # or finished in the last 30s. Calm slots shrink to just the mascot, keeping the dock slim.
@@ -2331,8 +2446,26 @@ class Pill:
         return st in ATTENTION or ((st == "done" or s.get("label") == "Interrupted")
                                    and self.snap["t"] - s.get("ts", 0) <= 30)
 
+    def side_word(self, s):
+        # What a slot says, as (word before, word now, fade 0..1). Tools can change several times a
+        # second, so an activity word is held for WORD_HOLD before the next one fades in. Anything
+        # that matters (approve, failed, stuck, done) shows at once.
+        st, prov, now = s.get("state", "idle"), s.get("provider", "claude"), time.monotonic()
+        if st not in BUSY or s.get("stuck"):
+            self.words.pop(prov, None)
+            word = ("Stuck" if st in BUSY else "Stopped" if s.get("label") == "Interrupted" else
+                    {"permission": "Approve", "done": "Done", "error": "Failed", "failed": "Failed"}.get(st, "Idle"))
+            return "", word, 1.0
+        hide = self.prefs.get("privacy")
+        word = "Thinking" if st == "thinking" else "Working" if hide else tool_word(s)
+        w = self.words.setdefault(prov, [word, now - WORD_FADE, ""])
+        # ("Hide tasks" takes effect straight away)
+        if word != w[0] and (now - w[1] >= WORD_HOLD or (hide and w[0] not in ("Thinking", "Working"))):
+            w[:] = [word, now, w[0]]
+        return w[2], w[0], 1.0 if self.pref("calm") else min(1.0, (now - w[1]) / WORD_FADE)
+
     def slot_h(self, s):
-        return self.S(56) if self.slot_loud(s) else self.S(32)
+        return self.S(17) + self.T(39) if self.slot_loud(s) else self.S(32)
 
     def side_layout(self, slots, snap=False):
         # Eased slot heights for the collapsed side panel. Each agent's slot eases (ease-out) from
@@ -2404,8 +2537,7 @@ class Pill:
         # lines stay hidden until there is room, then fade in from the panel colour.
         S, c = self.S, self.c
         cx = (bx0 + bx1) / 2
-        words = {"permission": ("Approve", AMBER), "thinking": ("Thinking", TEXT), "tool": ("Working", TEXT),
-                 "done": ("Done", OK), "error": ("Failed", RED), "failed": ("Failed", RED)}
+        colors = {"permission": AMBER, "thinking": TEXT, "tool": TEXT, "done": OK, "error": RED, "failed": RED}
         self.slot_rects = []
         y = byTop + S(6)
         for s, n, h, ghost in rows:
@@ -2424,26 +2556,35 @@ class Pill:
                 self.fill_poly(rr_flat(bx0 + S(2), y + S(1), bx1 - S(2), y + h - S(1), S(13)), tint)
             if h >= S(24):                              # (a slot growing in shows its mascot once it fits)
                 icy = y + (S(17) if loud else S(16))
-                kind = mascot_kind(s)
+                kind, dots = mascot_kind(s), self.agent_dots(prov)
+                # any of this agent's sessions finishing counts, unless the slot needs you
+                pop = 0.0 if sst == "permission" or sst in FAIL else max(
+                    (self.pop_progress(q.get("sessionId")) for q in self.snap["visible"]
+                     if q.get("provider", "claude") == prov), default=0.0)
                 if kind:
-                    fn, args = self.mascot_fn(kind), (cx - (S(5) if n > 1 else 0), icy, S(8), sst, festive, tint if sst in ATTENTION else None)
+                    fn, args = self.mascot_fn(kind), (cx - (S(5) if dots else 0), icy, S(8), sst, festive,
+                                                      tint if sst in ATTENTION or pop else None, pop)
                     self._mascots.append((fn, args))
                     fn(*args)
                 else:
                     self.moving.append((cx, icy, sst, S(7), self.pop_progress(s.get("sessionId")), None))
                     self.glyph(*self.moving[-1])
-            if loud and h >= S(42):
+            if loud and h >= S(17) + self.T(25):
                 fade = (h - S(32)) / max(1, self.slot_h(s) - S(32))
-                word, col = (("Stuck", AMBER) if s.get("stuck") and sst in BUSY
-                             else words.get(sst, ("Idle", FAINT)))
-                if s.get("label") == "Interrupted":
-                    word = "Stopped"
-                c.create_text(cx, y + S(36), text=word, fill=lerp_color(tint, col, fade), font=self.f_tiny)
+                old, word, turn = self.side_word(s)
+                if turn < 1:                            # the old word fades out, then the new one in
+                    word, turn = (old, 1 - 2 * turn) if turn < 0.5 else (word, 2 * turn - 1)
+                col = AMBER if word == "Stuck" else colors.get(sst, FAINT)
+                c.create_text(cx, icy + self.T(19), text=word, fill=lerp_color(tint, col, fade * turn), font=self.f_tiny)
                 el = self.slot_elapsed(s)
-                if el and h >= S(52):
-                    c.create_text(cx, y + S(47), text=el, fill=lerp_color(tint, DIM, fade), font=self.f_tiny)
-            if n > 1 and h >= S(24):                    # several sessions for this agent
-                c.create_text(bx1 - S(3), y + (S(17) if loud else S(16)), text=f"×{n}", fill=DIM, font=self.f_tiny, anchor="e")
+                if el and h >= S(17) + self.T(35):
+                    c.create_text(cx, icy + self.T(30), text=el, fill=lerp_color(tint, DIM, fade), font=self.f_tiny)
+                if dots:
+                    args = (bx1 - S(9), icy, dots, tint)
+                    self._mascots.append((lambda *a: self.smooth(self._draw_dots, *a), args))
+                    self.smooth(self._draw_dots, *args)
+                    if len(dots) > 3:
+                        c.create_text(bx1 - S(9), icy + S(8), text=f"+{len(dots) - 3}", fill=DIM, font=self.f_tiny)
             if n:                                       # (the placeholder slot has no sessions to open)
                 self.hits.append((bx0, y, bx1, y + h, lambda p=prov: self.open_agent(p)))
                 self.slot_rects.append((y, y + h, prov))
@@ -2490,7 +2631,8 @@ class Pill:
         cy = (byTop + byBot) / 2
         icx = bx0 + S(28)
         if mascot:
-            fn, args = self.mascot_fn(mascot), (icx, cy, S(11), st, festive, body)
+            fn, args = self.mascot_fn(mascot), (icx, cy, S(11), st, festive, body,
+                                                  self.pop_progress(best.get("sessionId")))
             self._mascots.append((fn, args))
             fn(*args)
         else:
@@ -2507,7 +2649,7 @@ class Pill:
             for s in others:
                 kind = mascot_kind(s)
                 if kind:
-                    fn, args = self.mascot_fn(kind), (dx, cy, mr, s.get("state"), festive, False)
+                    fn, args = self.mascot_fn(kind), (dx, cy, mr, s.get("state"), festive)
                     self._mascots.append((fn, args))
                     fn(*args)
                 else:                                  # no mascot: keep its glyph, ringed in its colour
@@ -2537,7 +2679,7 @@ class Pill:
     def _draw_expanded(self, bx0, bx1, byTop, byBot, head_h, foot_h, row_h, rows, agent_view=None):
         S, c = self.S, self.c
         sn = self.snap
-        self.row_rects = []
+        self.row_rects, self.row_hints = [], []
         hy = byTop + head_h / 2
         if agent_view:                               # one agent's sessions (opened from its side slot)
             title = agent({"provider": agent_view})
@@ -2600,7 +2742,7 @@ class Pill:
             nx = bx0 + S(36)
             kind = mascot_kind(s)
             if kind:                                        # Clawd / Cody instead of "Claude Code /"
-                fn, args = self.mascot_fn(kind), (nx + S(11), cy, S(7), sst, self.prefs.get("festive"), False)
+                fn, args = self.mascot_fn(kind), (nx + S(11), cy, S(7), sst, self.prefs.get("festive"))
                 self._mascots.append((fn, args))
                 fn(*args)
                 nx += S(26)
@@ -2634,56 +2776,87 @@ class Pill:
             self.hits.append((ax - S(4), fy - S(11), ax + tw + S(4), fy + S(11), cb))
             ax += tw + S(22)
 
-    # -- settings page: (height, label, on?, callback) per row; a heading has no callback
+    # -- settings page: (height, cells) per line, two cells side by side. A cell is
+    #    (label, on?, callback, what it does); a heading has only a label.
     def settings_items(self):
-        on = self.pref
+        def opt(label, key, hint):
+            return label, self.pref(key), lambda: self.option(key), hint
 
-        def opt(label, key):
-            return 34, label, on(key), lambda: self.option(key)
+        def head(*labels):
+            return 24, [(label, None, None, "") for label in labels]
         return [
-            (30, "LOOK", None, None),
-            opt("Light theme", "light"),
-            opt("Festive decorations", "festive"),
-            opt("Reduce motion", "calm"),
-            (30, "ALERTS", None, None),
-            opt("Sound when a task finishes", "sound"),
-            opt("Card when a task finishes", "toasts"),
-            opt("Notify me when an approval waits 30s", "notify"),
-            (30, "BEHAVIOUR", None, None),
-            opt("Hide task names", "privacy"),
-            opt("Hide the pill when idle", "autohide"),
-            opt("Tuck the side bar away when idle", "peek"),
-            opt("Do not disturb  (Ctrl+Alt+P to return)", "dnd"),
-            (34, "Start with Windows", self.autostart, self.toggle_autostart),
-            opt("Check GitHub daily for updates", "updates"),
+            head("LOOK", "ALERTS"),
+            (28, [opt("Light theme", "light", "Warm ivory instead of dark"),
+                  opt("Sound", "sound", "Plays when a task finishes")]),
+            (28, [opt("Festive", "festive", "Snow, string lights and Santa hats"),
+                  opt("Finish card", "toasts", "Shows a card when a task finishes")]),
+            (28, [opt("Reduce motion", "calm", "Stops animations and uses less CPU"),
+                  opt("Approval reminder", "notify", "Notifies you after a 30s wait")]),
+            (28, [("Pill size", self.size(), self.next_size, "Small, medium or large"),
+                  opt("Do not disturb", "dnd", "Hides it. Ctrl+Alt+P brings it back")]),
+            head("BEHAVIOUR"),
+            (28, [opt("Hide task names", "privacy", "Keeps what agents work on private"),
+                  ("Start with Windows", self.autostart, self.toggle_autostart, "Opens when you sign in")]),
+            (28, [opt("Hide when idle", "autohide", "Hides the pill when nothing is running"),
+                  opt("Update check", "updates", "Asks GitHub once a day")]),
+            (28, [opt("Tuck side bar", "peek", "Slides it to the edge when idle"),
+                  ("Show tour", None, self.start_tour, "A quick guide to the pill")]),
         ]
+
+    def next_size(self):
+        names = [n for n, _ in SIZES]
+        self.set_size(names[(names.index(self.size()) + 1) % len(names)])
+
+    def _sizes(self, x1, cy):
+        # S | M | L, the current one filled; each letter is its own click target
+        c, S = self.c, self.S
+        w, h = S(20), S(18)
+        x0 = x1 - w * len(SIZES)
+        self.fill_poly(rr_flat(x0, cy - h / 2, x1, cy + h / 2, S(6)), LINE)
+        for i, (name, _) in enumerate(SIZES):
+            x, on = x0 + i * w, name == self.size()
+            if on:
+                self.fill_poly(rr_flat(x + S(1), cy - h / 2 + S(1), x + w - S(1), cy + h / 2 - S(1), S(5)), ACCENT)
+            c.create_text(x + w / 2, cy, text=name, fill=PANEL if on else DIM, font=self.f_tiny)
+            self.hits.append((x, cy - S(14), x + w - 1, cy + S(14), lambda n=name: self.set_size(n)))
 
     def _switch(self, x1, cy, on):
         c, S = self.c, self.S
-        w, h = S(34), S(20)
+        w, h = S(28), S(16)
         c.create_polygon(rr_flat(x1 - w, cy - h / 2, x1, cy + h / 2, h / 2), outline="", width=0,
                          fill=ACCENT if on else EDGE)
-        kx, k = (x1 - h / 2 if on else x1 - w + h / 2), h / 2 - S(2.5)
+        kx, k = (x1 - h / 2 if on else x1 - w + h / 2), h / 2 - S(2)
         c.create_oval(kx - k, cy - k, kx + k, cy + k, fill=PANEL if on else "#ffffff", width=0)
 
     def _draw_settings(self, bx0, bx1, byTop, byBot, head_h, foot_h, rows):
         S, c = self.S, self.c
-        self.row_rects = []
+        self.row_rects, self.row_hints = [], []
         hy = byTop + head_h / 2
+        self.hint_at = (bx1 - S(16), hy, bx1 - bx0 - S(48) - self.f_rowb.measure("‹  Settings"))
         self._overlay.append((bx0 + S(16), hy, "‹  Settings", TEXT, self.f_rowb, "w"))
         self.hits.append((bx0 + S(6), hy - S(14), bx0 + S(30) + self.f_rowb.measure("‹  Settings"), hy + S(14), self.open_all))
         c.create_line(bx0 + S(12), byTop + head_h, bx1 - S(12), byTop + head_h, fill=LINE)
         y = byTop + head_h
-        for h, label, on, cb in rows:
+        half = (bx1 - bx0 - S(12)) / 2
+        for h, cells in rows:
             h = S(h)
-            if cb is None:
-                c.create_text(bx0 + S(16), y + h - S(10), text=label, anchor="w", fill=FAINT, font=self.f_tiny)
-            else:
-                box = (bx0 + S(6), y, bx1 - S(6), y + h)
+            for i, (label, on, cb, hint) in enumerate(cells):
+                x0 = bx0 + S(6) + i * half
+                if cb is None:
+                    c.create_text(x0 + S(10), y + h - S(8), text=label, anchor="w", fill=FAINT, font=self.f_tiny)
+                    continue
+                box = (x0, y, x0 + half, y + h)
                 self.row_rects.append(box)
+                self.row_hints.append(hint)
+                c.create_text(x0 + S(10), y + h / 2, text=label, anchor="w", fill=TEXT, font=self.f_row)
+                x1 = x0 + half - S(10)
+                if isinstance(on, str):
+                    self._sizes(x1, y + h / 2)              # (before the row's own hit: first match wins)
+                elif on is None:
+                    c.create_text(x1 - S(2), y + h / 2, text="›", anchor="e", fill=ACCENT, font=self.f_rowb)
+                else:
+                    self.smooth(self._switch, x1, y + h / 2, on)
                 self.hits.append(box + (cb,))
-                c.create_text(bx0 + S(16), y + h / 2, text=label, anchor="w", fill=TEXT, font=self.f_row)
-                self.smooth(self._switch, bx1 - S(16), y + h / 2, on)
             y += h
         self.hits.append((bx0, byTop + head_h, bx1, y, lambda: None))   # a near miss doesn't close the page
         self._draw_row_hover()
@@ -2756,12 +2929,16 @@ class Pill:
     def _draw_row_hover(self):
         # The row under the cursor lifts a little. Sits just above the panel, below all row content.
         c, S = self.c, self.S
-        c.delete("rowhover")
+        c.delete("rowhover", "hint")
         if self.row_hover is None or self.row_hover >= len(self.row_rects):
             return
         x0, y0, x1, y1 = self.row_rects[self.row_hover]
         self.fill_poly(rr_flat(x0, y0 + S(3), x1, y1 - S(3), S(8)), PANEL2, "rowhover")
         c.tag_raise("rowhover", "body")
+        if self.row_hover < len(self.row_hints):
+            x, y, room = self.hint_at
+            c.create_text(x, y, text=fit(self.row_hints[self.row_hover], self.f_row, room), anchor="e",
+                          fill=DIM, font=self.f_row, tags="hint")
 
     def set_row_hover(self, idx):
         if idx != self.row_hover:
@@ -2803,6 +2980,8 @@ class Pill:
     def set_expand(self, want, pin=None):
         if pin is not None:
             self.pinned = pin
+        if want or self.expanded:                  # (on closing too: something may have finished meanwhile)
+            self.mark_seen()
         self.expanded = want
         self.foot_hover = self.row_hover = None    # stale hover from the last time it was open
         if not want:
@@ -2825,7 +3004,7 @@ class Pill:
 
     # -- behaviour
     def should_hide(self):
-        if not self.prefs.get("autohide") or self.expanded:
+        if not self.prefs.get("autohide") or self.expanded or self.tour_step is not None:
             return False
         b = self.snap["best"]
         st = b.get("state", "idle")
@@ -2865,6 +3044,10 @@ class Pill:
                 if not duplicate and previous.get(sid) in BUSY + ("permission",):
                     self.pop[sid] = time.monotonic()
                     finished.append(s)
+            self.unseen |= {s.get("sessionId") for s in finished}
+            self.unseen &= {s.get("sessionId") for s in self.snap["visible"] if s.get("state") == "done"}
+            if self.prefs.get("dock") != "right":
+                self.unseen.clear()                # only the side dock shows them
             if self.prefs.get("sound") and finished:
                 if self.prefs.get("festive"):
                     play_jingle()                      # sleigh bells for the season
@@ -2878,7 +3061,7 @@ class Pill:
                 self.show_tip(self.tip_for)
             changed = True
 
-        self.pop = {k: v for k, v in self.pop.items() if time.monotonic() - v < 0.6}
+        self.pop = {k: v for k, v in self.pop.items() if time.monotonic() - v < POP_SEC}
         self.maybe_update()
 
         hide = self.force_hidden or self.prefs.get("dnd") or self.fullscreen_active() or self.should_hide()
@@ -2887,6 +3070,7 @@ class Pill:
             self.back.hide()
             self.hide_tip()
             self.hide_toast()                      # never leave a card floating with no widget
+            self.hide_tour()                       # (comes back with the widget, at the same step)
             self.hidden = True
         elif not hide and self.hidden:
             self.root.deiconify()
@@ -2911,8 +3095,9 @@ class Pill:
         # waiting) it ticks at ~15 fps instead of 30 so an all-December widget isn't a constant drain.
         festive_anim = bool(self.prefs.get("festive")) and not calm
         animating = active_anim or festive_anim
-        if not self.hidden and (changed or animating) and not self.anim_running:
+        if not self.hidden and (changed or animating or self.unsettled) and not self.anim_running:
             self.render()                          # (render may start a side height ease → self.easing)
+        self.update_tour()
         if self.hidden:
             delay = 220
         elif active_anim:
@@ -2934,7 +3119,7 @@ class Pill:
                 or self.exp > 0 or self.press or self.dragged or self.hidden):
             self.calm_t = now
             return self.set_peek(False)
-        reason = any(self.slot_loud(s) for s, _ in self.side_slots())
+        reason = bool(self.unseen) or self.tour_step is not None or any(self.slot_loud(s) for s, _ in self.side_slots())
         pos = None if reason else cursor_pos()
         if pos:
             px, py = pos
@@ -3130,7 +3315,8 @@ class Pill:
     def show_tip(self, prov):
         self.tip_job = None
         rect = next(((y0, y1) for y0, y1, p in self.slot_rects if p == prov), None)
-        sessions = [s for s in self.snap["visible"] if s.get("provider", "claude") == prov][:3]
+        every = self.agent_sessions(prov)           # same order as the dots
+        kinds, sessions = [k for k, _ in every[:3]], [s for _, s in every[:3]]
         if rect is None or not sessions or self.hidden or self.expanded or self.peeked:
             self.hide_tip()
             return
@@ -3148,9 +3334,13 @@ class Pill:
                  "done": ("Done", OK), "error": ("Failed", RED), "failed": ("Failed", RED)}
         lines = []                                  # (text, font, colour, gap above)
         lines.append((agent(sessions[0]), self.f_rowb, prov_color(sessions[0]), 0))
-        for s in sessions:
+        for kind, s in zip(kinds, sessions):
             st = s.get("state", "idle")
             word, col = words.get(st, ("Idle", FAINT))
+            if st == "tool" and not self.prefs.get("privacy"):
+                word = tool_word(s)
+            if kind == "new":                       # matches its green dot
+                word, col = "Finished", DOTS[DOT_RANK["new"]][2 if self.prefs.get("light") else 1]
             if s.get("label") == "Interrupted":
                 word = "Interrupted"
             if s.get("stuck") and st in BUSY:
@@ -3163,9 +3353,8 @@ class Pill:
             task = "" if self.prefs.get("privacy") else (s.get("label") if st in BUSY else s.get("name"))
             if task:
                 lines.append((clip(task, 48), self.f_meta, DIM, S(1)))
-        n_all = sum(1 for s in self.snap["visible"] if s.get("provider", "claude") == prov)
-        if n_all > len(sessions):
-            lines.append((f"+{n_all - len(sessions)} more  ·  click to see all", self.f_meta, FAINT, S(8)))
+        if len(every) > len(sessions):
+            lines.append((f"+{len(every) - len(sessions)} more  ·  click to see all", self.f_meta, FAINT, S(8)))
         pad, arrow = S(12), S(7)
         tw = min(S(300), max(f.measure(txt) for txt, f, _, _ in lines))
         th = sum(f.metrics("linespace") + gap for _, f, _, gap in lines)
@@ -3197,13 +3386,16 @@ class Pill:
                 style = user32.GetWindowLongW(h, GWL_EXSTYLE)
                 user32.SetWindowLongW(h, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
         self.tip.update_idletasks()
+        if self.tour_key:                           # the tour card sits in the same spot: go in front of it
+            user32.SetWindowPos(user32.GetParent(self.tip.winfo_id()), HWND_TOPMOST, 0, 0, 0, 0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
         self.tip_back.place(user32.GetParent(self.tip.winfo_id()), x, y, tip_polys, PANEL2, self.area(), self.k, edge=EDGE)
         self.tip_for = prov
 
     # -- done toast: "Codex finished / storefront · 2m 10s" for TOAST_MS, click to dismiss.
     # Completions that land while it is up fold into it: "2 tasks finished" + the latest project.
     def toast_done(self, finished):
-        if not self.prefs.get("toasts", True) or self.hidden:
+        if not self.prefs.get("toasts", True) or self.hidden or self.tour_step is not None:
             return
         up = self.toast_job is not None
         self.toast_n = (self.toast_n if up else 0) + len(finished)
@@ -3218,37 +3410,50 @@ class Pill:
             self.root.after_cancel(self.toast_job)
         self.toast_job, self.toast_n = None, 0
         self.toast_back.hide()
-        if self.toast_hwnd:
-            user32.ShowWindow(self.toast_hwnd, SW_HIDE)
-        elif self.toast is not None:
-            self.toast.withdraw()
+        if self.toast is not None:
+            self._hide_card(self.toast, self.toast_hwnd)
 
-    def _toast_window(self):
-        # Built once, like the hover card, but shown/hidden with ShowWindow(SW_SHOWNOACTIVATE)
-        # rather than Tk's deiconify, which shows the window ACTIVATED (it would steal focus).
-        t = self.toast = tk.Toplevel(self.root)
+    # Cards (the toast and the tour) are built once, like the hover card, but shown/hidden with
+    # ShowWindow(SW_SHOWNOACTIVATE) rather than Tk's deiconify, which shows the window ACTIVATED
+    # (it would steal focus).
+    def _card(self, on_click):
+        t = tk.Toplevel(self.root)
         t.overrideredirect(True)
         t.configure(bg=KEY)
         t.attributes("-topmost", True)
         t.attributes("-transparentcolor", KEY)
         t.geometry("1x1+-32000+-32000")            # first map happens off-screen
-        self.toast_c = tk.Canvas(t, bg=KEY, highlightthickness=0, bd=0)
-        self.toast_c.pack(fill="both", expand=True)
-        self.toast_c.bind("<ButtonRelease-1>", lambda e: self.hide_toast())
+        c = tk.Canvas(t, bg=KEY, highlightthickness=0, bd=0)
+        c.pack(fill="both", expand=True)
+        c.bind("<ButtonRelease-1>", on_click)
         t.update_idletasks()                        # map it so its Win32 frame exists
-        h = user32.GetParent(t.winfo_id())
+        h = user32.GetParent(t.winfo_id()) or None
         if h:
             style = user32.GetWindowLongW(h, GWL_EXSTYLE)
             user32.SetWindowLongW(h, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+        self._hide_card(t, h)
+        return t, c, h
+
+    def _show_card(self, t, h, back, W, H, x, y, poly):
+        t.geometry(f"{W}x{H}+{x}+{y}")
+        t.update_idletasks()
+        if h:
+            user32.ShowWindow(h, SW_SHOWNOACTIVATE)
+            user32.SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+        else:
+            t.deiconify()
+        back.place(h or user32.GetParent(t.winfo_id()), x, y, [poly], PANEL2, self.area(), self.k, edge=EDGE)
+
+    def _hide_card(self, t, h):
+        if h:
             user32.ShowWindow(h, SW_HIDE)
-            self.toast_hwnd = h
         else:
             t.withdraw()
 
     def show_toast(self):
         s, n, S = self.toast_s, self.toast_n, self.S
         if self.toast is None:
-            self._toast_window()
+            self.toast, self.toast_c, self.toast_hwnd = self._card(lambda e: self.hide_toast())
         title = f"{agent(s)} finished" if n <= 1 else f"{n} tasks finished"
         dur = fmt_dur((s.get("turnMs") or 0) / 1000)
         lines = [(title, self.f_rowb, prov_color(s), 0)]   # (text, font, colour, gap above)
@@ -3283,15 +3488,114 @@ class Pill:
             ty += gap
             c.create_text(tx, ty, text=fit(txt, f, tw), anchor="nw", fill=col, font=f)
             ty += f.metrics("linespace")
-        self.toast.geometry(f"{W}x{H}+{x}+{y}")
-        self.toast.update_idletasks()
-        if self.toast_hwnd:
-            user32.ShowWindow(self.toast_hwnd, SW_SHOWNOACTIVATE)
-            user32.SetWindowPos(self.toast_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+        self._show_card(self.toast, self.toast_hwnd, self.toast_back, W, H, x, y, toast_poly)
+
+    # -- welcome tour: three small cards beside the widget, shown once (and again from settings)
+    def start_tour(self):
+        self.set_expand(False, pin=False)
+        self.tour_step = 0
+        self.update_tour()
+
+    def end_tour(self):
+        self.tour_step = None
+        self.hide_tour()
+        if not self.prefs.get("toured"):
+            self.prefs["toured"] = True
+            save_prefs(self.prefs)
+
+    def hide_tour(self):
+        if self.tour_key:
+            self.tour_key = None
+            self.tour_back.hide()
+            self._hide_card(self.tour[0], self.tour[2])
+
+    def tour_next(self):
+        self.tour_step += 1
+        if self.tour_step > 2:
+            self.end_tour()
         else:
-            self.toast.deiconify()
-        self.toast_back.place(self.toast_hwnd or user32.GetParent(self.toast.winfo_id()), x, y,
-                              [toast_poly], PANEL2, self.area(), self.k, edge=EDGE)
+            self.update_tour()
+
+    def on_tour_click(self, e):
+        for x0, y0, x1, y1, cb in self.tour_hits:
+            if x0 <= e.x <= x1 and y0 <= e.y <= y1:
+                cb()
+                return
+
+    def tour_page(self, side):
+        # (title, intro, rows of (key, text)); a dot's kind stands in for the key on the first card
+        if self.tour_step == 0:
+            return ("What the dots mean",
+                    "When an agent has several sessions, each one gets a dot beside its mascot." if side else
+                    "The side bar shows a dot for each session. Drag the pill to the right edge to get it.", TOUR_DOTS)
+        if self.tour_step == 1:
+            return ("Getting around", "", (
+                ("Click", "See that agent's sessions"), ("Hover", "See what it's working on"),
+                ("Right-click", "Full list and settings"), ("Drag", "Move it, or drop it at the top")) if side else (
+                ("Click", "Open the list of sessions"), ("Gear icon", "Settings, inside the list"),
+                ("Drag", "Move it anywhere"), ("Right edge", "Drop it there for the side bar")))
+        return ("Need it out of the way?", "", (
+            ("Ctrl+Alt+P", "Hide it, or bring it back"), ("Ctrl+Alt+J", "Jump to who needs you"),
+            ("Settings", "Do not disturb, and this tour")))
+
+    def update_tour(self):
+        # Runs every tick while the tour is on, so the card follows the widget; it only draws when
+        # something about it changed.
+        if self.tour_step is None or self.hidden:
+            return
+        S, step = self.S, self.tour_step
+        side = self.prefs.get("dock") == "right"
+        lh = self.f_row.metrics("linespace")
+        pad, W = S(14), S(296)
+        top = pad + lh + S(6)                       # where the page starts, under the title
+        body = 2 * lh + S(8) + 5 * S(20)            # room for the first page, so every card is one size
+        foot = S(26)
+        H = int(top + body + S(10) + foot + pad)
+        x, y = self._toast_xy(W, H, None)
+        key = (step, side, x, y, W, PANEL2, ACCENT)
+        if key == self.tour_key:
+            return
+        if self.tour is None:
+            self.tour = self._card(self.on_tour_click)
+        t, c, h = self.tour
+        title, intro, rows = self.tour_page(side)
+        c.delete("all")
+        c.config(width=W, height=H)
+        poly = rr_flat(0, 0, W, H, S(14))
+        self.solid(c, poly, PANEL2, True, self.tour_back)
+        c.create_text(pad, pad, text=title, anchor="nw", fill=TEXT, font=self.f_rowb)
+        ry, rh = top, body / len(rows)
+        if intro:
+            c.create_text(pad, top, text=intro, anchor="nw", fill=DIM, font=self.f_row, width=W - 2 * pad)
+            ry, rh = top + 2 * lh + S(8), S(20)
+        light, by = bool(self.prefs.get("light")), H - pad - foot / 2
+        go = "Got it" if step == 2 else "Next"
+        bx = W - pad - self.f_rowb.measure(go) - S(28)
+
+        def shapes():
+            if intro:
+                for i, (kind, _) in enumerate(rows):
+                    r, cy = S(4), ry + (i + 0.5) * rh
+                    self.c.create_oval(pad + S(5) - r, cy - r, pad + S(5) + r, cy + r, width=0,
+                                       fill=DOTS[DOT_RANK[kind]][2 if light else 1])
+            for i in range(3):                      # which card this is
+                cx, r = W / 2 + (i - 1) * S(12), S(3)
+                self.c.create_oval(cx - r, by - r, cx + r, by + r, fill=ACCENT if i == step else EDGE, width=0)
+            self.c.create_polygon(rr_flat(bx, by - foot / 2, W - pad, by + foot / 2, S(9)), fill=ACCENT, outline="", width=0)
+        self.smooth(shapes, canvas=c)
+        self._tour_img = self._held[-1] if self._held else None     # outlives the pill's own redraws
+        for i, (name, text) in enumerate(rows):
+            cy = ry + (i + 0.5) * rh
+            if not intro:
+                c.create_text(pad, cy, text=name, anchor="w", fill=ACCENT, font=self.f_rowb)
+            c.create_text(pad + (S(20) if intro else S(80)), cy, text=text, anchor="w", fill=TEXT, font=self.f_row)
+        c.create_text((bx + W - pad) / 2, by, text=go, fill=PANEL, font=self.f_rowb)
+        self.tour_hits = [(bx, by - foot / 2, W - pad, by + foot / 2, self.tour_next)]
+        if step < 2:
+            c.create_text(pad, by, text="Skip", anchor="w", fill=DIM, font=self.f_row)
+            self.tour_hits.append((0, by - foot / 2, pad + self.f_row.measure("Skip") + S(10), H, self.end_tour))
+        self._show_card(t, h, self.tour_back, W, H, x, y, poly)
+        self.tour_key = key
 
     def _toast_xy(self, W, H, prov):
         # Side dock: to the LEFT of the dock, centred on that agent's slot (else the dock's centre).

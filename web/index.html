@@ -16,16 +16,16 @@
 <style>
 :root{
   color-scheme:dark;--bg:#0a0c11;--surface:#161a22;--raised:#232834;--ink:#f3f5fa;--muted:#adb5c6;
-  --sub:#98a1b5;--edge:#ffffff2b;--subtle:#ffffff0e;--accent:#6fe8c3;--violet:#b3a3ff;
-  --warm:#ffc77e;--orange:#f79471;--blue:#83b8ff;--red:#ff6b6b;--tint:#173a36;--hero:#112629;
-  --shadow:0 1px 0 #ffffff12 inset,0 2px 4px #0005,0 16px 40px #0005;--mono:"Cascadia Mono",Consolas,monospace
+  --sub:#98a1b5;--edge:#ffffff17;--subtle:#ffffff0b;--accent:#6fe8c3;--violet:#b3a3ff;
+  --warm:#ffc77e;--blue:#83b8ff;--red:#ff6b6b;--tint:#173a36;--c1:#d9774f;--c2:#5b8def;--c3:#b97fe0;--desk:#8d97ac;--bubble:#30374a;
+  --shadow:none;--mono:"Cascadia Mono",Consolas,monospace
 }
 [data-theme=light]{color-scheme:light;--bg:#ece5d8;--surface:#f8f4ec;--raised:#fdfaf4;--ink:#231f1a;--muted:#524a3f;
-  --sub:#655c50;--edge:#3a2f1f33;--subtle:#5a452312;--accent:#00664b;--violet:#6750ba;
-  --warm:#854700;--orange:#9c3c1c;--blue:#1f56a8;--red:#a82a1f;--tint:#dcebdf;--hero:#efe5d2;--shadow:0 1px 2px #3a2a1218,0 8px 24px #3a2a1214}
+  --sub:#655c50;--edge:#3a2f1f1f;--subtle:#5a452312;--accent:#00664b;--violet:#6750ba;
+  --warm:#854700;--blue:#1f56a8;--red:#a82a1f;--tint:#dcebdf;--c1:#b8532f;--c2:#2a5fc4;--c3:#a25fc4;--desk:#7a6c58;--bubble:#fffdf8;--shadow:none}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;min-height:100vh;background:radial-gradient(65% 470px at 15% 0%,color-mix(in srgb,var(--accent) 5%,transparent),transparent),var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 button,select{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
 button{display:inline-flex;align-items:center;justify-content:center;gap:7px;transition:color .2s,background .2s,box-shadow .2s}
 button:hover{color:var(--ink);background:var(--subtle)}
@@ -34,107 +34,124 @@ button:disabled{cursor:default;opacity:.55}svg{display:block;flex:none}
 svg.icon{width:18px;height:18px;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;fill:none}
 h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,3vw,34px);font-weight:580;letter-spacing:-1.15px}
 h2{font-weight:600;font-size:18px;letter-spacing:-.4px}
-.mono,.numbers{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
 .line{display:flex;align-items:center;gap:10px}.spread{justify-content:space-between}.gap{gap:6px}
 .muted{color:var(--muted)}.sub{color:var(--sub);font-size:12px}
 .cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .wrap{width:min(1120px,92%);margin:auto}
-header{border-bottom:1px solid var(--edge);background:color-mix(in srgb,var(--bg) 48%,transparent)}
 header .wrap{height:78px;display:flex;align-items:center;gap:14px}
 .logo{gap:11px;font-size:23px;letter-spacing:-1px;font-weight:660;line-height:1}.logo svg{color:var(--accent);width:36px}
 nav{margin-left:auto;gap:4px!important}
 .ctl{width:36px;height:36px;border-radius:10px;color:var(--muted)}
-nav .ctl{border:1px solid var(--edge);background:var(--subtle)}nav .ctl:hover{color:var(--ink);border-color:var(--sub)}
 .ctl[aria-pressed=true]{color:var(--accent);background:var(--tint)}
-.mode{height:34px;font-size:12px;font-weight:550;gap:8px;border-radius:40px;border:1px solid var(--edge);padding:0 13px;margin-right:12px;color:var(--accent)}
+.mode{height:34px;font-size:12px;font-weight:550;gap:8px;border-radius:40px;padding:0 12px;margin-right:4px;color:var(--accent)}
 .mode:before,.status:before{content:"";width:6px;height:6px;border-radius:99px;background:currentColor}
 .mode[data-mode=demo]{color:var(--violet)}.mode[data-mode=offline]{color:var(--warm)}
-.headline{margin:34px 0 21px;gap:15px}
-.tabs{padding:4px;background:var(--subtle);border-radius:12px;border:1px solid var(--edge);gap:3px}
-.tabs button{border-radius:8px;padding:7px 14px;color:var(--muted);font-size:13px;font-weight:530}
-.tabs .icon{width:15px;height:15px}.tabs button[aria-pressed=true]{color:var(--ink);background:var(--raised);box-shadow:0 0 0 1px var(--edge),0 1px 4px #0003}
+.headline{margin:22px 0 24px;gap:15px}
+.tabs{gap:4px}
+.tabs button{border-radius:99px;padding:7px 15px;color:var(--muted);font-size:13px;font-weight:530}
+.tabs button[aria-pressed=true]{color:var(--ink);background:var(--raised)}
 .card{background:var(--surface);border:1px solid var(--edge);border-radius:21px;box-shadow:var(--shadow)}
-.upper{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(320px,1fr);gap:18px}
+.lower{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(310px,1fr);gap:18px;margin-top:18px}
+/* Both cards end on the same line: rows and bars take up the spare height. */
+.lower>div{display:flex;flex-direction:column}.lower>div>.card{flex:1}
+.session{display:flex;flex-direction:column}#rows{flex:1;display:flex;flex-direction:column}.row{flex:0 1 auto;flex-grow:1;max-height:112px}.empty{margin:auto}
 .focus,.usage{padding:26px 28px;position:relative;min-width:0}
-.focus{display:flex;flex-direction:column;min-height:290px;isolation:isolate;overflow:hidden;
- background:radial-gradient(75% 120% at 88% 55%,var(--hero),transparent),var(--surface)}
-.eyebrow{font-size:11px;font-weight:620;letter-spacing:1.55px;text-transform:uppercase;color:var(--muted)}
-#signal{position:absolute;inset:0 0 0 auto;width:65%;height:100%;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 43%)}
+.focus{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;min-height:276px;overflow:hidden;
+ background:radial-gradient(58% 120% at 72% 100%,color-mix(in srgb,var(--tone) 17%,transparent),transparent),var(--surface)}
+.about{display:flex;flex-direction:column;min-width:0}
+.eyebrow{font-size:13px;color:var(--muted)}
+/* The crew: one mascot per session at a shared desk, the focused one in front. */
+.stage{display:flex;align-items:flex-end;justify-content:center;gap:14px;position:relative;align-self:end;padding-inline:10px;min-width:360px}
+.stage:before{content:"";position:absolute;inset:auto -28px 25px -60px;height:2px;opacity:.55;background:linear-gradient(90deg,transparent,var(--desk) 22%,var(--desk))}
+.crew{flex-direction:column;gap:0;width:94px;position:relative;border-radius:14px;color:var(--muted);font-size:12px;transition:width .35s cubic-bezier(.2,.8,.2,1)}
+.crew:hover{background:none}.crew:hover .mascot{filter:brightness(1.12)}
+.crew.front{width:164px;color:var(--ink);font-size:13px;font-weight:600}
+.crew .mascot{width:100%;height:auto;margin-top:12px}
+.who{height:28px;padding-top:9px;line-height:19px;max-width:100%}
+.say{position:relative;white-space:nowrap;font-size:12px;font-weight:600;line-height:1;padding:7px 10px;border-radius:10px;color:var(--tone);background:var(--bubble)}
+.front .say{font-size:14px;padding:9px 13px}
+.say:after{content:"";position:absolute;left:50%;bottom:-5px;width:8px;height:8px;margin-left:-4px;transform:rotate(45deg);background:inherit}
+.crew[data-state=permission] .say,.crew[data-state=stuck] .say{color:var(--bg);background:var(--warm)}
+.crew[data-state=idle] .say{color:var(--sub);background:none;letter-spacing:2px}.crew[data-state=idle] .say:after{display:none}
+.crew[data-state=idle] .mascot{opacity:.62}
+.mascot{display:block;flex:none;overflow:visible}.mascot g{transform-box:fill-box;transform-origin:50% 100%}
+.mascot .eyes{transform-origin:50% 50%;animation:blink 3.6s infinite}.codex .eyes{animation-delay:-1.3s}.gemini .eyes{animation-delay:-2.4s}
+.laptop{opacity:0;transform:translateY(4px);transition:opacity .25s,transform .25s}.laptop circle{fill:var(--tone)}
+.crew:is([data-state=tool],[data-state=thinking],[data-state=stuck]) .laptop{opacity:1;transform:none}
+:is(.crew,.row):is([data-state=tool],[data-state=thinking]) .look{animation:look 4.4s ease-in-out infinite}
+.crew[data-state=tool] .all{animation:type .5s steps(2) infinite}
+.crew[data-state=permission] .all{animation:hop 1.5s ease-in-out infinite}
+.crew[data-state=done] .all{animation:hop .8s ease-in-out 1}
+.crew[data-state=error] .all{transform:rotate(-7deg)}
+:is(.crew,.row)[data-state=idle] .eyes{animation:none;transform:scaleY(.14)}
+@keyframes blink{0%,95%,100%{transform:none}97%{transform:scaleY(.1)}}
+@keyframes look{0%,100%{transform:translateX(-1.5px)}50%{transform:translateX(1.5px)}}
+@keyframes type{to{transform:translateY(-1.4px)}}
+@keyframes hop{0%,55%,100%{transform:none}25%{transform:translateY(-6px)}40%{transform:scale(1.04,.95)}}
 #focusStatus{display:flex;align-items:center;gap:7px;color:var(--tone);font-weight:600;font-size:13px}
-#focusTitle{font-size:clamp(24px,2.4vw,32px);max-width:78%;font-weight:550;line-height:1.2;letter-spacing:-1px;margin:11px 0 10px}
-#focusMeta{max-width:65%;font-size:14px}
-#focusMeta .provider{height:18px;width:18px}
+#focusTitle{font-size:clamp(24px,2.4vw,32px);font-weight:600;line-height:1.2;letter-spacing:-.6px;margin:11px 0 10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#focusMeta{font-size:14px}
 #focusMeta .line{gap:7px}.sep{color:var(--sub)}
-.focus .body{margin:auto 0;padding:26px 0}
+.about .body{margin:auto 0;padding:18px 0}
 .stats{display:flex;gap:clamp(20px,3.6vw,50px)}
-.stats div{display:grid;gap:4px}.stats b{font-family:var(--mono);font-weight:450;font-size:17px}
+.stats div{display:grid;gap:4px}.stats b{font-variant-numeric:tabular-nums;font-weight:600;font-size:19px}
 .stats span{color:var(--muted);font-size:12px}
 #unpin{border-radius:7px;color:var(--accent);font-size:12px;padding:4px 7px;background:var(--surface)}
 .usage{display:flex;flex-direction:column;gap:8px}
 .usage .ctl{height:28px;width:28px}
 .total{font-size:33px;letter-spacing:-1.2px;line-height:1.14;font-weight:540;font-variant-numeric:tabular-nums}
-.chart{display:flex;justify-content:space-between;align-items:stretch;gap:6px;min-height:110px;flex:1;padding-top:6px}
+.chart{display:flex;justify-content:space-between;align-items:stretch;gap:6px;flex:1 0 150px;max-height:300px;padding-top:6px}
 .day{flex:1;min-width:0;font-size:11px;color:var(--sub);display:flex;flex-direction:column;align-items:center;gap:8px;border-radius:7px}
-.stack{display:flex;width:clamp(14px,58%,35px);flex:1;flex-direction:column-reverse;justify-content:flex-start;overflow:hidden;border-radius:6px;background:var(--subtle)}
+.stack{display:flex;width:clamp(14px,58%,35px);flex:1;flex-direction:column-reverse;justify-content:flex-start;overflow:hidden;border-radius:6px;background:var(--subtle);gap:2px}
 .stack i{display:block;transition:height .65s cubic-bezier(.2,.8,.2,1)}
 .day[aria-pressed=true]{color:var(--ink);font-weight:650}
 .day[aria-pressed=true] .stack{box-shadow:0 0 0 2px var(--surface),0 0 0 3px var(--sub)}
-.legend{gap:16px;margin-top:7px;flex-wrap:wrap;font-size:11px;color:var(--muted)}
-.legend span{display:flex;align-items:center;gap:6px}
-.legend i{height:8px;width:8px;border-radius:3px}
-.waitLine{margin:6px 0 0;display:flex;align-items:center;gap:6px}.waitLine:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--warm);flex:none}
-.claude{--agent:var(--orange)}.codex{--agent:var(--accent)}.gemini{--agent:var(--violet)}
-.legend i,.stack i{background:var(--agent)}.provider{color:var(--agent);height:22px;width:22px;flex:none}
-.session{margin-top:18px;overflow:hidden}
-.sessionHead{padding:20px 26px;gap:10px;flex-wrap:wrap}
-.count{font-size:12px;border-radius:8px;background:var(--subtle);padding:2px 8px;color:var(--muted)}
+.legend{margin-top:8px;font-size:13px;color:var(--muted)}
+.legend div{display:flex;align-items:center;gap:8px;padding:5px 0}
+.legend i{height:9px;width:9px;border-radius:3px}.legend b{margin-left:auto;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.waitLine{margin:auto 0 0;padding-top:6px;display:flex;align-items:center;gap:6px}.waitLine:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--warm);flex:none}
+.claude{--agent:var(--c1)}.codex{--agent:var(--c2)}.gemini{--agent:var(--c3)}
+.legend i,.stack i{background:var(--agent)}
+.session{overflow:hidden}
+.sessionHead{min-height:64px;padding:20px 26px 8px;gap:10px;flex-wrap:wrap}
+.count{font-size:14px;color:var(--sub)}
 select,.secondary,.primary{border:1px solid var(--edge);border-radius:9px;padding:8px 12px;font-size:13px;color:var(--ink);background:var(--subtle)}
 select{padding:7px 9px;color:var(--muted);font:13px "Segoe UI",sans-serif;max-width:100%}
 option{background:var(--raised);color:var(--ink)}
 .primary,.primary:hover{background:var(--accent);color:var(--bg);font-weight:630}
 .primary:hover{box-shadow:0 0 0 3px var(--edge)}
-.grid{padding:0 26px;display:grid;grid-template-columns:minmax(140px,1.6fr) minmax(112px,.85fr) minmax(120px,.95fr) .6fr .55fr 34px;gap:16px;align-items:center}
-.tableHead{border-block:1px solid var(--edge);height:38px;color:var(--muted);font-size:12px;background:var(--subtle)}
+.grid{padding:0 26px;display:grid;grid-template-columns:minmax(0,1fr) 122px 56px 88px 30px;gap:14px;align-items:center}
 .row{min-height:74px;transition:background .2s}
 .row+.row{border-top:1px solid var(--edge)}
+.row:is([data-state=permission],[data-state=stuck],[data-state=error]){background:color-mix(in srgb,var(--tone) 9%,transparent)}
 .row:hover,.row.pinned{background:var(--subtle)}
 .row.pinned{box-shadow:inset 3px 0 0 var(--accent)}
-.agentBadge{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:color-mix(in srgb,var(--agent) 14%,transparent);border:1px solid color-mix(in srgb,var(--agent) 30%,transparent);flex:none}
+.row .mascot{width:42px;height:37px}.row[data-state=idle] .mascot{opacity:.6}
 .project{gap:13px;min-width:0}.project b{font-weight:580;font-size:15px}.project .sub{margin-top:2px}
-.status{font-size:12px;font-weight:550;color:var(--tone);background:color-mix(in srgb,var(--tone) 9%,transparent);border:1px solid color-mix(in srgb,var(--tone) 32%,transparent);border-radius:8px;padding:4px 9px;justify-self:start;gap:7px}
+.status{font-size:13px;font-weight:550;color:var(--tone);justify-self:start;gap:8px;white-space:nowrap}
 [data-state=thinking]{--tone:var(--violet)}[data-state=tool]{--tone:var(--accent)}[data-state=permission]{--tone:var(--warm)}
 [data-state=stuck]{--tone:var(--warm)}[data-state=done]{--tone:var(--blue)}[data-state=idle]{--tone:var(--muted)}[data-state=error]{--tone:var(--red)}
-#connected[hidden],#alert[hidden]{display:none}
-#connected{display:inline-flex;align-items:center;gap:5px;margin-left:1px}
-#connected svg{width:15px;height:15px}
 #alert{cursor:pointer;margin-top:10px;display:inline-flex;align-items:center;gap:7px;font:inherit;font-size:12px;font-weight:600;color:var(--warm);background:color-mix(in srgb,var(--warm) 13%,transparent);border:1px solid color-mix(in srgb,var(--warm) 34%,var(--edge));border-radius:9px;padding:6px 11px}
 #alert:before{content:"";width:7px;height:7px;border-radius:99px;background:currentColor}
-.numbers{color:var(--muted);font-size:13px}
-.pin{justify-self:end}.pin svg{width:16px;height:16px}
+.numbers{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.pin{justify-self:end}
+@media(hover:hover){.row .pin{opacity:0}.row:hover .pin,.row .pin:focus-visible,.row.pinned .pin{opacity:1}}
+.pin svg{width:16px;height:16px}
 .empty{padding:28px;text-align:center;color:var(--muted)}.empty p{margin:7px 0 18px}
 footer{font-size:12px;color:var(--sub);padding:20px 3px 110px;flex-wrap:wrap}
 footer .icon{width:15px;height:15px}
 .link{color:var(--accent);font-size:13px;border-radius:6px;padding:4px}
-#details{padding:24px 28px;margin-top:18px}
+#details{padding:24px 28px}.usageRow .mascot{width:34px;height:30px}
 .usageRow{display:grid;grid-template-columns:1fr 1fr .6fr 1fr;gap:8px;padding:20px 0;border-bottom:1px solid var(--edge);align-items:center}
 .usageRow strong{font-size:17px;font-weight:550;text-align:right}
 .track{background:var(--edge);height:7px;border-radius:20px;overflow:hidden}.track i{height:100%;display:block;background:var(--agent)}
 #details p{margin-top:18px}
-#activity{padding:24px 28px;margin-top:18px}
-.cal{display:grid;grid-template-rows:14px repeat(7,1fr);grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;margin:16px 0 14px}
-.cal span{font-size:11px;line-height:12px;color:var(--sub);white-space:nowrap;width:0}
-.cal i{width:100%;aspect-ratio:1;max-height:18px;border-radius:min(22%,5px);background:var(--subtle);box-shadow:inset 0 0 0 1px var(--edge)}
-.cal i[data-l]{cursor:pointer}.cal i:hover,.cal i.on{outline:2px solid var(--ink);outline-offset:1px}
-.cal i[data-l="1"],.key i:nth-of-type(2){background:color-mix(in srgb,var(--orange) 28%,var(--surface))}
-.cal i[data-l="2"],.key i:nth-of-type(3){background:color-mix(in srgb,var(--orange) 50%,var(--surface))}
-.cal i[data-l="3"],.key i:nth-of-type(4){background:color-mix(in srgb,var(--orange) 75%,var(--surface))}
-.cal i[data-l="4"],.key i:nth-of-type(5){background:var(--orange)}
-.key{gap:4px;font-size:11px;color:var(--sub)}.key i{width:11px;height:11px;border-radius:3px;background:var(--subtle);box-shadow:inset 0 0 0 1px var(--edge)}
 #island{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:11px;max-width:94vw;
  border:1px solid color-mix(in srgb,var(--tone) 55%,var(--edge));background:color-mix(in srgb,var(--raised) 94%,transparent);
  backdrop-filter:blur(24px) saturate(170%);border-radius:30px;box-shadow:0 12px 35px #0006,0 2px 6px #0003;
- height:50px;padding:0 17px;z-index:3;touch-action:none;user-select:none;cursor:grab;font-size:13px;font-weight:540}
-#island:active{cursor:grabbing}#miniLabel{max-width:min(260px,48vw)}#miniTime{font-size:12px;color:var(--muted)}
+ height:50px;padding:0 17px;z-index:3;transition:opacity .2s,visibility .2s;touch-action:none;user-select:none;cursor:grab;font-size:13px;font-weight:540}
+#island.away{opacity:0;visibility:hidden}#island:active{cursor:grabbing}#miniLabel{max-width:min(260px,48vw)}#miniTime{font-size:12px;color:var(--muted)}
 #island.compact{width:50px;padding:0}
 #island.compact :is(#miniLabel,#miniTime,#miniMore){display:none}
 #miniMore{color:var(--tone);font-size:12px}
@@ -157,18 +174,17 @@ code{font:12px var(--mono);word-break:break-word;background:var(--subtle);paddin
 #phoneBox p{margin:8px 0 0}#phoneQr svg{display:block;width:min(220px,70vw);height:auto;margin:14px auto 6px;border-radius:10px}
 #phoneLink{font:11px var(--mono);text-align:center;word-break:break-all}
 #phoneCode{text-align:center}#phoneCode b{font:600 22px var(--mono);letter-spacing:3px;color:var(--ink)}
+@media(max-width:1060px){.crew.extra{display:none}}
 @media(max-width:920px){
- .focus,.usage{padding:22px}.grid{grid-template-columns:minmax(126px,1.4fr) minmax(100px,.85fr) 125px 84px 63px 28px;gap:10px;padding:0 18px}
- .upper{grid-template-columns:minmax(0,1.4fr) minmax(290px,1fr);gap:14px}
- .stats{gap:23px}.stats b{font-size:15px}#focusTitle{max-width:88%}#focusMeta{max-width:90%}
+ .focus,.usage{padding:22px}.grid{grid-template-columns:minmax(0,1fr) 118px 52px 84px 28px;gap:10px;padding:0 18px}
+ .lower{grid-template-columns:minmax(0,1fr)}.stats{gap:23px}.crew{width:78px}.crew.front{width:132px}.stage{min-width:0}
 }
 @media(min-width:761px) and (max-height:850px){
  header .wrap{height:58px}.headline{margin:15px 0 13px}h1{font-size:28px}
- .upper{gap:14px}.focus,.usage{padding:17px 23px;min-height:228px}
- .chart{min-height:82px}.usage{gap:5px}.total{font-size:27px}
- .focus .body{padding:13px 0}
- .session,#details{margin-top:14px}.sessionHead{padding:10px 22px}
- .row{min-height:60px}.tableHead{height:31px}
+ .lower{gap:14px;margin-top:14px}.focus,.usage{padding:18px 24px}.focus{min-height:246px}.crew.front{width:144px}
+ .chart{flex-basis:112px}.usage{gap:5px}.total{font-size:28px}
+ .about .body{padding:12px 0}.sessionHead{min-height:54px;padding:12px 26px 4px}
+ .row{min-height:60px}
  footer{padding-top:14px}.usageRow{padding:14px 0}
 }
 @media(min-width:761px) and (max-height:770px){
@@ -176,31 +192,32 @@ code{font:12px var(--mono);word-break:break-word;background:var(--subtle);paddin
  #island.compact{width:42px}
 }
 @media(max-width:760px){
- .upper{grid-template-columns:minmax(0,1fr)}header .wrap{height:64px;gap:8px}
+ header .wrap{height:64px;gap:8px}
  .logo{font-size:clamp(16px,4.8vw,21px);gap:6px;white-space:nowrap;letter-spacing:-.55px}.logo svg{width:30px}
  .mode{margin-right:0;padding:0 9px;height:30px;font-size:11px}
  .headline{margin:24px 0 15px;flex-wrap:wrap}.tabs button{padding:6px 10px;font-size:12px}
- .focus{min-height:250px}.usage{min-height:236px}.stats{justify-content:space-between;max-width:360px}
- .tableHead{display:none}.sessionHead{padding:16px 18px;border-bottom:1px solid var(--edge)}
- .row{padding:16px;grid-template-columns:minmax(0,1fr) auto 30px;gap:10px 9px;grid-template-areas:"project state pin" "source time tokens"}
- .project{grid-area:project;gap:9px}.source{grid-area:source;padding-left:47px;font-size:12px}
- .status{grid-area:state;justify-self:end;font-size:11px}.pin{grid-area:pin;width:30px;height:31px}
- .duration{grid-area:time;justify-self:end;margin-right:30px}.tokens{grid-area:tokens;justify-self:end;white-space:nowrap}
- .tokens,.duration{font-size:11px}.tokens:after{content:" tok"}.usageRow{grid-template-columns:1.2fr .7fr 1fr}.track{display:none}
- #details,#activity{padding:18px}.cal{gap:2px}.usageRow strong{font-size:14px}
+ .focus{display:flex;flex-direction:column;gap:6px;min-height:0;background:radial-gradient(90% 60% at 50% 72%,color-mix(in srgb,var(--tone) 16%,transparent),transparent),var(--surface)}
+ .about{display:contents}.stage{order:1;align-self:stretch;margin-top:6px}.stats{order:2;margin-top:12px;justify-content:space-between}.about .body{margin:0;padding:0 0 8px}
+ .stage:before{inset-inline:-22px;background:linear-gradient(90deg,transparent,var(--desk) 20%,var(--desk) 80%,transparent)}
+ .sessionHead{padding:16px 18px 6px}
+ .row{padding:14px 16px;grid-template-columns:minmax(0,1fr) auto auto 30px;gap:6px 10px;grid-template-areas:"project state state pin" "project time tokens pin"}
+ .project{grid-area:project;gap:11px}.status{grid-area:state;justify-self:end;font-size:12px}.pin{grid-area:pin;width:30px;height:31px}
+ .duration{grid-area:time;justify-self:end}.tokens{grid-area:tokens;justify-self:end}
+ .tokens,.duration{font-size:12px}.usageRow{grid-template-columns:1.4fr .5fr 1fr}.track{display:none}
+ #details{padding:18px}.usageRow strong{font-size:14px}
 }
 @media(max-width:380px){header .wrap{width:calc(100% - 20px);gap:3px}.logo svg{width:22px}.mode{gap:4px;padding:0 6px}}
 @media(max-width:520px){
- .headline h1{font-size:23px}.tabs svg.icon{display:none}.headline{gap:6px}
+ .headline h1{font-size:23px}.headline{gap:6px}
  .focus,.usage{padding:19px}.stats b{font-size:14px}
  .ctl{width:31px}nav{gap:1px!important}.mode{margin-right:3px}
- #focusTitle{font-size:23px}.stats{gap:10px}#signal{opacity:.65;width:61%;height:72%;top:8%}
+ #focusTitle{font-size:23px}.stats{gap:10px}.crew{width:70px}.crew.front{width:124px}
  .wrap{width:calc(100% - 32px)}.stats span{font-size:11px}
  #island:not(.compact){height:44px;bottom:12px;padding:0 12px}
  #miniLabel{max-width:43vw}
- .agentBadge{width:31px;height:33px}.source{padding-left:40px}.sessionHead h2{font-size:16px}
- .status{padding:4px 6px}.sessionHead select{padding:6px;font-size:12px}
- .row{padding:14px 12px;gap:7px}.project b{font-size:14px}.legend{gap:12px}
+ .row .mascot{width:36px;height:32px}.sessionHead h2{font-size:16px}
+ .sessionHead select{padding:6px;font-size:12px}
+ .row{padding:13px 12px}.project b{font-size:14px}
 }
 code{white-space:pre-wrap;line-height:1.8}
 .still *{transition:none!important;animation:none!important}
@@ -213,7 +230,6 @@ code{white-space:pre-wrap;line-height:1.8}
   <div class="line logo"><svg viewBox="0 0 38 34" aria-hidden="true"><path d="M2 17h6l5-11 6 22 6-22 5 11h6" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linejoin="round" stroke-linecap="round"/></svg>Watchwick</div>
   <nav class="line" aria-label="Monitor controls">
    <button class="mode" id="mode" title="Data source">Connecting</button>
-   <span id="connected" class="line" aria-label="Connected agents" hidden></span>
    <button class="ctl" id="sound" aria-label="Completion sound"></button>
    <button class="ctl" id="theme" aria-label="Switch theme"></button>
    <button class="ctl" id="settings" aria-label="Settings" title="Settings"></button>
@@ -229,14 +245,13 @@ code{white-space:pre-wrap;line-height:1.8}
   </div>
  </div>
  <p id="notice" role="status" hidden></p>
- <div class="upper">
-  <section class="focus card" data-state="idle" id="focus">
-   <canvas id="signal" aria-hidden="true"></canvas>
-   <div class="line spread"><span class="eyebrow" id="follow">In focus</span><button id="unpin" hidden>Unpin</button></div>
-   <button id="alert" type="button" hidden></button>
+ <section class="focus card" data-state="idle" id="focus">
+  <div class="about">
+   <div class="line spread"><span class="eyebrow" id="follow" hidden>Pinned session</span><button id="unpin" hidden>Unpin</button></div>
+   <div><button id="alert" type="button" hidden></button></div>
    <div class="body">
     <div id="focusStatus"></div>
-    <h2 id="focusTitle" class="cut" aria-live="polite">Waiting for activity</h2>
+    <h2 id="focusTitle" aria-live="polite">Waiting for activity</h2>
     <div class="line muted cut" id="focusMeta"></div>
    </div>
    <div class="stats">
@@ -244,15 +259,10 @@ code{white-space:pre-wrap;line-height:1.8}
     <div><span>Session tokens</span><b id="tokens">—</b></div>
     <div><span>Prompts</span><b id="turns">—</b></div>
    </div>
-  </section>
-  <section class="usage card">
-   <div class="line spread"><h2 id="chartTitle">Tokens today</h2><button id="openUsage" class="ctl" aria-label="View usage" title="View usage"></button></div>
-   <div class="line"><span class="total" id="total">—</span><span class="sub" id="estimate">estimated</span></div>
-   <div class="chart" id="chart" aria-label="Daily token use over seven days"></div>
-   <div class="legend line"><span><i class="claude"></i>Claude Code</span><span><i class="codex"></i>Codex</span><span><i class="gemini"></i>Gemini CLI</span></div>
-   <p class="sub waitLine" id="waitLine" hidden></p>
-  </section>
- </div>
+  </div>
+  <div class="stage" id="stage" role="group" aria-label="Agents"></div>
+ </section>
+ <div class="lower"><div>
  <section class="session card" id="sessionCard">
   <div class="line spread sessionHead">
    <div class="line"><h2>Sessions</h2><span class="count" id="count">0</span></div>
@@ -260,7 +270,6 @@ code{white-space:pre-wrap;line-height:1.8}
     <option value="all">All agents</option><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="gemini">Gemini CLI</option>
    </select>
   </div>
-  <div class="tableHead grid" aria-hidden="true"><span>Project</span><span>Agent</span><span>Status</span><span>Time</span><span>Tokens</span><span></span></div>
   <div id="rows"></div>
   <div class="empty" id="empty" hidden><h2 id="emptyTitle">No sessions yet</h2><p id="emptyText"></p><button class="primary" id="emptyAction">Connect an agent</button></div>
  </section>
@@ -269,14 +278,16 @@ code{white-space:pre-wrap;line-height:1.8}
   <div id="agents"></div>
   <p class="sub">Estimates use locally reported token counts, including cache usage where available. Missing data is excluded. Select a day on the chart to see its breakdown.</p>
  </section>
- <section class="card" id="activity" hidden>
-  <div class="line spread"><h2>Activity</h2><span class="sub">Last 26 weeks</span></div>
-  <div class="cal" id="cal" role="img"></div>
-  <div class="line spread"><span class="sub" id="calText"></span><span class="line key" aria-hidden="true">Less<i></i><i></i><i></i><i></i><i></i>More</span></div>
- </section>
+ </div><section class="usage card">
+  <div class="line spread"><h2 id="chartTitle">Tokens today</h2><button id="openUsage" class="ctl" aria-label="View usage" title="View usage"></button></div>
+  <div class="line"><span class="total" id="total">—</span><span class="sub" id="estimate">estimated</span></div>
+  <div class="chart" id="chart" aria-label="Daily token use over seven days"></div>
+  <div class="legend" id="legend"></div>
+  <p class="sub waitLine" id="waitLine" hidden></p>
+ </section></div>
  <footer class="line spread"><span class="line gap" id="footnote"></span><button class="link" id="setup">Connect an agent</button></footer>
 </main>
-<button id="island" data-state="idle" title="Drag to move or click to open the session" aria-label="Focused session"><span id="miniIcon"></span><span id="miniLabel" class="cut">Watchwick</span><span class="mono" id="miniTime"></span><span id="miniMore"></span></button>
+<button id="island" class="away" data-state="idle" title="Drag to move or click to open the session" aria-label="Focused session"><span id="miniIcon"></span><span id="miniLabel" class="cut">Watchwick</span><span class="mono" id="miniTime"></span><span id="miniMore"></span></button>
 <dialog id="modal" aria-labelledby="modalTitle">
  <div class="line spread"><h2 id="modalTitle"></h2><button class="ctl" id="close" aria-label="Close"></button></div>
  <div id="prefs" hidden>
@@ -294,7 +305,7 @@ code{white-space:pre-wrap;line-height:1.8}
    <button class="link" id="forgetPhones" hidden>Forget paired phones</button>
   </div>
   <div class="line spread dialogActions"><button class="secondary" id="reset">Reset widget position</button><button id="sources" class="link">Data source</button></div>
-  <p class="sub">Watchwick · © 2026 Nidhin · All rights reserved</p>
+  <p class="sub">Watchwick · © 2026 Nidhin · MIT licence</p>
  </div>
  <div id="connect" hidden>
   <p id="explain"></p>
@@ -315,8 +326,6 @@ const names = {claude:"Claude Code",codex:"Codex",gemini:"Gemini CLI"};
 const providers = Object.keys(names);
 const words = {idle:"Idle",thinking:"Thinking",tool:"Working",permission:"Needs approval",stuck:"Looks stuck",done:"Completed",error:"Failed"};
 const icons = {
- overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
- analytics:'M4 20v-7m5 7V4m6 16V9m5 11V6',
  sun:'M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
  moon:'M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z',
  volume:'M3 9h4l5-4v14l-5-4H3z M16 8q4 4 0 8m3-11q7 7 0 14',
@@ -330,11 +339,18 @@ const icons = {
  lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3'
 };
 const svg = key => '<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="'+icons[key]+'"/></svg>';
-function logo(p){
- const shape = p==="claude" ? Array.from({length:12},(_,i)=>'<path transform="rotate('+30*i+' 12 12)" d="M12 11 11 2" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>').join("")
- : p==="gemini" ? '<path d="M12 0Q13 11 24 12Q13 13 12 24Q11 13 0 12Q11 11 12 0Z" fill="currentColor"/>'
- : '<path d="m12 1.7 9 5.2v10.2l-9 5.2-9-5.2V6.9zM8 9l3 3-3 3m5 0h3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>';
- return '<svg aria-hidden="true" class="provider '+p+'" viewBox="0 0 24 24">'+shape+'</svg>';
+// The same three mascots as the Windows pill: Clawd, Cody and Gem.
+const box=(x,y,w,h,c)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+c+'"/>';
+const looks=c=>[box(15,13,5,10,c)+box(29,13,5,10,c),box(16,21,5,5,c)+box(27,21,5,5,c),box(17,23,4,7,c)+box(27,23,4,7,c)];
+const bodies={
+ claude:box(2,19,6,4,"#c0714e")+box(40,23,6,4,"#c0714e")+[9,18,26,35].map(x=>box(x,32,4,10,"#c0714e")).join("")+box(7,10,34,23,"#c0714e"),
+ codex:box(12,37,5,5,"#4a7dff")+box(31,37,5,5,"#4a7dff")+box(23,7,2,8,"#4a7dff")+'<circle class="tip" cx="24" cy="6" r="3" fill="#8fd3ff"/>'+box(11,14,26,24,"#4a7dff")+box(8,17,32,18,"#4a7dff")+box(12,18,24,14,"#0d1424")+box(21,28,6,2,"#e8f0ff"),
+ gemini:box(16,36,5,6,"#6a4fd1")+box(27,36,5,6,"#6a4fd1")+'<path fill="#8b6cf0" d="M7 20h34L31 37H17z"/><path fill="#6a4fd1" d="M28 20h13L31 37z"/><path fill="#c4b3ff" d="M14 11h20l7 9H7z"/>'
+};
+const laptop='<g class="laptop"><rect x="12" y="28" width="24" height="13" rx="2" fill="#59647a"/><rect x="12" y="28" width="24" height="1.4" rx=".7" fill="#a3aec4"/><circle cx="24" cy="34.5" r="1.9"/><rect x="8" y="40" width="32" height="2.5" rx="1" fill="#8691a8"/></g>';
+function mascot(p,desk=false){
+ const top={claude:7,codex:2,gemini:8}[p];                 // no empty space above the head
+ return '<svg class="mascot '+p+'" viewBox="0 '+top+' 48 '+(42-top)+'" aria-hidden="true"><g class="all">'+bodies[p]+'<g class="look"><g class="eyes">'+looks(p==="codex"?"#e8f0ff":"#141414")[providers.indexOf(p)]+'</g></g></g>'+(desk?laptop:"")+'</svg>';
 }
 function txt(el,value){if(el.textContent!==String(value))el.textContent=value}
 function html(el,value){if(el._html!==value){el.innerHTML=value;el._html=value}}
@@ -356,7 +372,6 @@ if(!["bars","orbit","spark","ring","sprout"].includes(prefs.animation))prefs.ani
 let mode, feed, demoTimer, sound=false, audio, pinned=null, focused=null, view="overview", day=6, weekly=false;
 let data = {sessions:[],names:{},history:[],active:0};
 const entries = new Map();
-const systemMotion = matchMedia("(prefers-reduced-motion: reduce)");
 function glyph(st){
  const kind = ["thinking","tool"].includes(st) ? prefs.animation : st;
  return '<span aria-hidden="true" class="glyph '+kind+'">'+(kind==="bars" ? "<i></i>".repeat(4) : icons[kind] ? svg(kind) : "")+'</span>';
@@ -371,7 +386,7 @@ function preferences(){
  for(const k of ["compact","privacy","reduced"]) $(k).checked=!!prefs[k];
  $("notify").checked=!!prefs.notify&&window.Notification?.permission==="granted";
  $("island").classList.toggle("compact",prefs.compact);
- save("prefs",prefs); render(); refreshWave(); place();
+ save("prefs",prefs); render(); place();
 }
 function chime(){
  if (!sound || audio?.state!=="running") return;
@@ -394,43 +409,6 @@ $("sound").onclick=async()=>{
  }catch{ $("notice").hidden=false;txt($("notice"),"This browser cannot play the completion sound.") }
 };
 
-// A continuous field of curved lines. Timers and incoming data never replace
-// the canvas, so switching a label doesn't reset the animation.
-const canvas=$("signal"), ctx=canvas.getContext("2d");
-let raf,drawn=0,stroke;
-const still = ()=>prefs.reduced||systemMotion.matches||document.hidden;
-function refreshWave(){
- cancelAnimationFrame(raf);
- const w=canvas.clientWidth,h=canvas.clientHeight, d=Math.min(devicePixelRatio||1,2);
- if(!w || !h || !ctx)return;
- canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);ctx.setTransform(d,0,0,d,0,0);
- const style=getComputedStyle($("focus"));
- stroke=ctx.createLinearGradient(0,0,w,h);
- stroke.addColorStop(0,style.getPropertyValue("--violet"));
- stroke.addColorStop(.52,style.getPropertyValue("--tone")||"#6fe8c3");
- stroke.addColorStop(1,style.getPropertyValue("--accent"));
- drawn=0;draw(performance.now());
-}
-function draw(ms){
- if(!still() && focused && focused.state!=="idle" && focused.state!=="done" && focused.state!=="error")raf=requestAnimationFrame(draw);
- if(drawn && ms-drawn<32)return;
- drawn=ms;
- const w=canvas.clientWidth,h=canvas.clientHeight, t=ms*.00073;
- ctx.clearRect(0,0,w,h);ctx.strokeStyle=stroke;ctx.lineWidth=1.05;
- const amp=focused?.state==="idle"||!focused?.sessionId ? .42:1;
- for(let j=0;j<44;j++){
-   const z=j/43, a=t+z*2.1, y=h*(.57+.14*Math.sin(a)), q=h*amp;
-   ctx.beginPath();ctx.moveTo(-4,y);
-   ctx.bezierCurveTo(.25*w,y+.55*q*Math.cos(a),.39*w,h*.54+q*(z-.6)*.52,.53*w,h*.48+q*(.23*Math.sin(a)-.04));
-   ctx.bezierCurveTo(.69*w,h*.48+q*(.29*Math.sin(a)-.26),.68*w,h*.57+q*(.66*Math.cos(z*3+t)-.03),.86*w,h*.5+q*(.22*Math.cos(a+.6)-.035));
-   ctx.bezierCurveTo(.96*w,h*.39+q*(.22*Math.cos(a+1)),1.03*w,h*(.19+z*.36),1.15*w,h*(.26+z*.36));
-   ctx.globalAlpha=.19+.47*Math.pow(Math.sin(Math.PI*z),3);ctx.stroke();
- }
-}
-new ResizeObserver(refreshWave).observe(canvas);
-document.addEventListener("visibilitychange",refreshWave);
-systemMotion.addEventListener("change",refreshWave);
-
 function project(s){return data.names?.[s.sessionId]||s.project||"Session"}
 // Where it runs, e.g. "Desktop", "VS Code" or "VS Code terminal" (worked out by core/state.js).
 function client(s){return typeof s.client==="string"&&s.client?s.client:s.entrypoint==="claude-desktop"?"Desktop":"CLI"}
@@ -438,24 +416,57 @@ function agentLabel(s){return names[s.provider]+" · "+client(s)}
 // "stuck" is a display state: a working session that core/state.js flagged (s.stuck holds why).
 const shownState = s => s.stuck&&(s.state==="tool"||s.state==="thinking") ? "stuck" : s.state;
 const subs = s => s.subagentCount ? " · "+s.subagentCount+" subagent"+(s.subagentCount===1?"":"s") : "";
-function statusWord(s){return s.state==="idle"&&s.label==="Interrupted"?"Interrupted":words[shownState(s)]||"Idle"}
+function statusWord(s){return s.state==="idle"&&s.label==="Interrupted"?"Interrupted":shownState(s)==="tool"&&!prefs.privacy&&s.word||words[shownState(s)]||"Idle"}
 function task(s){return prefs.privacy ? statusWord(s) : s.label || statusWord(s)}
+// Everyone at the desk: the focused session in front, up to four others beside it. Each keeps its
+// own element, so a data update never restarts an animation. With no sessions, all three nap.
+const crew=new Map();
+function renderStage(s){
+ const nap=!s.sessionId, all=nap ? ["codex","claude","gemini"].map(p=>({sessionId:"nap-"+p,provider:p,state:"idle",project:names[p]}))
+  : [s,...data.sessions.filter(o=>o!==s).slice(0,4)];
+ for(const [id,el] of crew)if(!all.some(o=>o.sessionId===id)){el.remove();crew.delete(id)}
+ all.forEach((o,i)=>{
+  let el=crew.get(o.sessionId);
+  if(!el){
+   el=document.createElement("button");el.type="button";
+   el.innerHTML='<span class="say"></span>'+mascot(o.provider,true)+'<span class="who cut"></span>';
+   crew.set(o.sessionId,el);$("stage").append(el);
+  }
+  const st=Object.hasOwn(words,shownState(o))?shownState(o):"idle", who=nap?o.project:project(o);
+  el.className="crew"+((nap?i===1:!i)?" front":"")+(i>2?" extra":"");
+  el.style.order=nap?i:[2,1,3,0,4][i];
+  if(el.dataset.state!==st)el.dataset.state=st;
+  txt(el.firstChild,st==="idle"?"zzz":statusWord(o));txt(el.lastChild,who);
+  el.title=nap?"Connect an agent":who+" · "+agentLabel(o)+(i?" · click to follow":"");
+  el.setAttribute("aria-label",nap?el.title:who+", "+agentLabel(o)+", "+statusWord(o));
+  el.onclick=nap?()=>{if(!onPhone())dialog("connect")}:i?()=>pin(o.sessionId):()=>dialog("inspect");
+ });
+}
+// The page's title says how things stand, so a glance (even at the browser tab) is enough.
+function headline(){
+ const n=st=>data.sessions.filter(s=>st.includes(shownState(s))).length, ask=n(["permission","stuck"]), bad=n(["error"]), busy=n(["tool","thinking"]);
+ const parts=[ask&&ask+(ask===1?" agent needs you":" agents need you"),bad&&bad+" failed",busy&&busy+(ask||bad?" working":busy===1?" agent working":" agents working")].filter(Boolean);
+ const now=mode==="offline"?"Connection lost":mode==="connecting"?"Connecting…":parts.join(", ")||(data.sessions.length?"All quiet":"No agents running");
+ txt($("heading"),view==="analytics"?"Token usage":now);
+ const tab=(ask?"● ":"")+(mode==="demo"?"Watchwick demo":parts.length?now+" · Watchwick":"Watchwick");
+ if(document.title!==tab)document.title=tab;
+}
 function renderFocus(){
  const s=focused=data.sessions.find(s=>s.sessionId===pinned)||data.sessions[0]||{state:"idle"};
  const st=Object.hasOwn(words,shownState(s))?shownState(s):"idle";
  const has=!!s.sessionId;
  if(!data.sessions.some(s=>s.sessionId===pinned))pinned=null;
- const changed=$("focus").dataset.state!==st;
  $("focus").dataset.state=$("island").dataset.state=st;
- $("unpin").hidden=!pinned;txt($("follow"),pinned?"Pinned session":"In focus");
+ $("unpin").hidden=$("follow").hidden=!pinned;
  html($("focusStatus"),glyph(st)+'<span></span>');
  txt($("focusStatus").lastChild,statusWord(s)+(st==="stuck"?" · "+s.stuck:"")+subs(s));
+ $("focusStatus").hidden=st!=="stuck"&&!subs(s);
  const title=has ? (!prefs.privacy && s.state==="tool" && s.label ? s.label : project(s)) :
    mode==="offline" ? "Connection lost":"Waiting for activity";
  txt($("focusTitle"), title);$("focusTitle").title=title;
  if(has){
-   html($("focusMeta"),logo(s.provider)+'<span></span><span class="sep">/</span><span class="cut"></span>');
-   txt($("focusMeta").children[1],agentLabel(s));
+   html($("focusMeta"),'<span></span><span class="sep">·</span><span class="cut"></span>');
+   txt($("focusMeta").firstChild,agentLabel(s));
    txt($("focusMeta").lastChild,title===project(s) ? (s.name&&!prefs.privacy?s.name:"Session "+(data.sessions.indexOf(s)+1)) : project(s));
  }else html($("focusMeta"),mode==="offline"?"Trying to reconnect…":"Start a connected coding agent");
  txt($("tokens"),s.tokens?num(s.tokens):"—");txt($("turns"),s.turns||"—");
@@ -469,11 +480,11 @@ function renderFocus(){
  const al=$("alert");
  if(waiting.length){al.hidden=false;txt(al,waiting.length===1?"1 other session needs approval":waiting.length+" other sessions need approval");al.onclick=()=>pin(waiting[0].sessionId)}
  else al.hidden=true;
- if(changed)refreshWave();
+ renderStage(s);
 }
 function newRow(s){
  const el=document.createElement("div");el.className="row grid";
- el.innerHTML='<div class="line project"><span class="agentBadge '+s.provider+'">'+logo(s.provider)+'</span><div class="cut"><b></b><div class="cut sub"></div></div></div><span class="muted cut source">'+names[s.provider]+'</span><span class="status line"></span><span class="duration numbers"></span><span class="tokens numbers"></span><button class="pin ctl">'+svg("pin")+'</button>';
+ el.innerHTML='<div class="line project">'+mascot(s.provider)+'<div class="cut"><b></b><div class="cut sub"></div></div></div><span class="status line"></span><span class="duration numbers"></span><span class="tokens numbers"></span><button class="pin ctl">'+svg("pin")+'</button>';
  el.querySelector(".pin").onclick=()=>pin(s.sessionId);
  return el;
 }
@@ -483,20 +494,21 @@ function renderRows(){
  // A pending approval or failure always earns a row, even against the filter,
  // so narrowing to one agent can't hide another that needs you.
  const list=all.filter(s=>filter==="all"||s.provider===filter||s.state==="permission"||s.state==="error");
- txt($("count"),list.length);
- const box=$("rows");
+ txt($("count"),list.length||"");
+ $("filter").hidden=filter==="all"&&new Set(all.map(s=>s.provider)).size<2;      // nothing to filter with one agent
+ const rows=$("rows");
  for(const [id,el] of entries)if(!list.some(s=>s.sessionId===id)){el.remove();entries.delete(id)}
  list.forEach((s,i)=>{
    const id=s.sessionId, selected=id===pinned;
    let row=entries.get(id);
    if(!row){row=newRow(s);entries.set(id,row)}
-   if(box.children[i]!==row)box.insertBefore(row,box.children[i]||null);
+   if(rows.children[i]!==row)rows.insertBefore(row,rows.children[i]||null);
    row.dataset.state=shownState(s);row.classList.toggle("pinned",selected);
    txt(row.querySelector("b"),project(s));
-   const desc=(shownState(s)==="stuck" ? s.stuck : (!prefs.privacy && (s.name||s.label)) || client(s))+subs(s);
-   const src=row.querySelector(".source");txt(src,agentLabel(s));src.title=agentLabel(s);
-   const subtitle=row.querySelector(".sub");txt(subtitle,desc);subtitle.title=desc;
-   txt(row.querySelector(".status"),statusWord(s));txt(row.querySelector(".tokens"),fmt(s.tokens));
+   const about=shownState(s)==="stuck" ? s.stuck : !prefs.privacy && (s.name||s.label) || agentLabel(s), desc=about+subs(s);
+   const subtitle=row.querySelector(".sub");
+   txt(subtitle,desc);subtitle.title=agentLabel(s)+(desc===client(s)?"":" · "+desc);
+   txt(row.querySelector(".status"),statusWord(s));txt(row.querySelector(".tokens"),s.tokens?fmt(s.tokens)+" tokens":"");
    row.querySelector(".tokens").title=s.tokens?num(s.tokens)+" estimated tokens":"No token data";
    const b=row.querySelector("button");
    b.title=(selected?"Unpin ":"Pin ")+project(s);b.setAttribute("aria-label",b.title);b.setAttribute("aria-pressed",selected);
@@ -538,11 +550,13 @@ function notifyWaits(){
 }
 function waitText(ms){const m=Math.round(ms/60000);return m<1?"under a minute":m<60?m+" min":Math.floor(m/60)+" h "+(m%60?m%60+" min":"")}
 
+// Bars stack in this order: neighbours stay easy to tell apart for colour-blind people too.
+const stack=["codex","claude","gemini"];
 const sum = d=>providers.reduce((a,p)=>a+(d[p]||0),0);
 const dateName = (d,options) => new Date(d.date+"T12:00:00").toLocaleDateString("en-US",options);
 function chart(){
  const days=data.history||[];
- if(!days.length){$("chart").replaceChildren();txt($("total"),"—");$("agents").replaceChildren();return}
+ if(!days.length){$("chart").replaceChildren();txt($("total"),"—");$("agents").replaceChildren();html($("legend"),"");return}
  const max=Math.max(1,...days.map(sum));
  const totals=Object.fromEntries(providers.map(p=>[p,days.reduce((a,d)=>a+d[p],0)]));
  const selected=weekly?totals:days[day], amount=sum(selected);
@@ -553,68 +567,26 @@ function chart(){
    let b=$("chart").children[i];
    if(!b){
     b=document.createElement("button");b.className="day";
-    b.innerHTML='<span class="stack">'+providers.map(p=>'<i class="'+p+'"></i>').join("")+'</span><span></span>';
+    b.innerHTML='<span class="stack">'+stack.map(p=>'<i class="'+p+'"></i>').join("")+'</span><span></span>';
     b.onclick=()=>{day=i;weekly=false;chart()};
     $("chart").append(b);
    }
    txt(b.lastChild,dateName(d,{weekday:"short"}));
-   b.title=dateName(d,{month:"long",day:"numeric"})+" · "+num(sum(d))+" tokens";
+   b.title=dateName(d,{month:"long",day:"numeric"})+" · "+num(sum(d))+" tokens"+providers.filter(p=>d[p]).map(p=>"\n"+names[p]+": "+num(d[p])).join("");
    b.setAttribute("aria-label",b.title);b.setAttribute("aria-pressed",!weekly&&day===i);
-   providers.forEach((p,j)=>b.firstChild.children[j].style.height=(100*d[p]/max)+"%");
+   stack.forEach((p,j)=>{const bar=b.firstChild.children[j].style;bar.height=(100*d[p]/max)+"%";bar.display=d[p]?"":"none"});
  });
+ html($("legend"),providers.filter(p=>selected[p]).map(p=>'<div class="'+p+'"><i></i>'+names[p]+'<b>'+num(selected[p])+'</b></div>').join(""));
  const w=weekly?days.reduce((a,d)=>({ms:a.ms+(d.waitMs||0),n:a.n+(d.waits||0),max:Math.max(a.max,d.waitMax||0)}),{ms:0,n:0,max:0})
    :{ms:selected.waitMs||0,n:selected.waits||0,max:selected.waitMax||0};
  $("waitLine").hidden=!w.n;
- if(w.n){txt($("waitLine"),"Agents waited on you "+waitText(w.ms).trim()+" · "+w.n+" approval"+(w.n===1?"":"s")+(w.n>1?" · longest "+waitText(w.max).trim():""));
-  $("waitLine").title="Time agents spent waiting for your approval, "+label;}
+ if(w.n){txt($("waitLine"),"Agents waited on you "+waitText(w.ms).trim());
+  $("waitLine").title="Waiting for your approval, "+label+": "+w.n+" time"+(w.n===1?"":"s")+(w.n>1?", longest "+waitText(w.max).trim():"");}
  txt($("breakdown"),"Usage · "+label);txt($("range"),weekly?"Today":"Last 7 days");
  html($("agents"),providers.map(p=>{
   const share=amount?Math.round(selected[p]*100/amount):0;
-  return '<div class="usageRow '+p+'"><div class="line">'+logo(p)+names[p]+'</div><div class="track"><i style="width:'+share+'%"></i></div><span class="muted">'+(selected[p]?share+"%":"—")+'</span><strong class="mono">'+(selected[p]?num(selected[p]):"—")+'</strong></div>';
+  return '<div class="usageRow '+p+'"><div class="line">'+mascot(p)+names[p]+'</div><div class="track"><i style="width:'+share+'%"></i></div><span class="muted">'+(selected[p]?share+"%":"—")+'</span><strong class="mono">'+(selected[p]?num(selected[p]):"—")+'</strong></div>';
  }).join(""));
-}
-// Activity calendar: one square per day, a column per week (Monday first).
-let calKey="", calPick="";
-function calendar(){
- const c=data.calendar;
- $("activity").hidden=view!=="analytics"||!c;
- if($("activity").hidden)return;
- const week=new Map((data.history||[]).map(d=>[d.date,sum(d)]));
- const days=c.totals.map((n,i)=>{
-  const d=new Date(c.end+"T12:00:00");d.setDate(d.getDate()-(c.totals.length-1-i));
-  const date=[d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
-  return {date,d,n:week.has(date)?week.get(date):n};
- });
- const id=JSON.stringify([days.map(x=>x.n),c.end,calPick]);
- if(id===calKey)return;
- calKey=id;
- const max=Math.max(1,...days.map(x=>x.n)), used=days.filter(x=>x.n), best=used.reduce((a,x)=>x.n>(a?.n||0)?x:a,null);
- const lead=(days[0].d.getDay()+6)%7, cells=[];
- let month=-1, labelled=-9;
- for(let w=0;w*7<days.length+lead;w++){
-  const first=days[Math.max(0,w*7-lead)], m=first.d.getMonth(), show=m!==month&&w-labelled>=3;
-  if(show){month=m;labelled=w}
-  cells.push("<span>"+(show?first.d.toLocaleDateString("en-US",{month:"short"}):"")+"</span>");
-  for(let r=0;r<7;r++){
-   const x=days[w*7+r-lead];
-   if(!x){cells.push('<i style="visibility:hidden"></i>');continue}
-   const l=x.n?Math.max(1,Math.ceil(4*Math.sqrt(x.n/max))):0;
-   cells.push('<i data-d="'+x.date+'" data-l="'+l+'"'+(x.date===calPick?' class="on"':"")+' title="'+calLabel(x)+'"></i>');
-  }
- }
- $("cal").innerHTML=cells.join("");
- const all=used.length?used.length+" active day"+(used.length===1?"":"s")+" · busiest "+calLabel(best):"Your busy days will fill in here as you work.";
- const pick=days.find(x=>x.date===calPick);
- $("cal").setAttribute("aria-label","Daily token use over 26 weeks. "+all);
- txt($("calText"),pick?calLabel(pick):all);
-}
-const calLabel=x=>dateName(x,{month:"short",day:"numeric"})+": "+(x.n?num(x.n)+" tokens":"no reported usage");
-$("cal").onclick=e=>{const d=e.target.dataset?.d;if(!d)return;calPick=calPick===d?"":d;calendar()};
-function renderConnected(){
- const el=$("connected");if(!el)return;
- const provs=[...new Set(data.sessions.map(s=>s.provider))];
- if(mode==="live"&&provs.length){el.hidden=false;html(el,provs.map(p=>logo(p)).join(""));el.title="Connected: "+provs.map(p=>names[p]).join(", ");el.setAttribute("aria-label",el.title)}
- else{el.hidden=true;html(el,"")}
 }
 function renderInspect(){
  if(!focused||!focused.sessionId){if($("modal").open&&!$("inspect").hidden)$("modal").close();return}
@@ -624,7 +596,7 @@ function renderInspect(){
  txt($("pinFocus"),pinned===id?"Unpin session":"Pin session");
  $("pinFocus").onclick=()=>{pin(id);$("modal").close()};
 }
-function render(){renderFocus();renderRows();timers();chart();calendar();renderConnected();if($("modal").open&&!$("inspect").hidden)renderInspect()}
+function render(){headline();renderFocus();renderRows();timers();chart();if($("modal").open&&!$("inspect").hidden)renderInspect()}
 const completedTurns=new Map();
 function ingest(snap){
  const sessions=snap.sessions.map(s=>({...s,provider:Object.hasOwn(names,s.provider)?s.provider:"claude"}));
@@ -643,11 +615,10 @@ function ingest(snap){
 function setView(next){
  view=next;const usage=next==="analytics";
  $("sessionCard").hidden=usage;$("details").hidden=!usage;
- txt($("heading"),usage?"Token usage":"Overview");
  for(const k of ["overview","analytics"]) $(k).setAttribute("aria-pressed",k===view);
  html($("openUsage"),svg(usage?"back":"arrow"));
  $("openUsage").title=usage?"Back to overview":"View usage";$("openUsage").setAttribute("aria-label",$("openUsage").title);
- if(!usage){day=6;weekly=false;calPick=""}chart();calendar();
+ if(!usage){day=6;weekly=false}headline();chart();
 }
 function setMode(next){
  mode=next;$("mode").dataset.mode=next;
@@ -666,15 +637,6 @@ function sampleWeek(){
   return {date:[date.getFullYear(),String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-"),claude,codex,gemini,waitMs:ms,waits:n,waitMax:max};
  });
 }
-function sampleCalendar(history){
- let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
- const totals=Array.from({length:182},(_,i)=>{
-  const d=new Date();d.setDate(d.getDate()-181+i);
-  const weekend=d.getDay()%6===0, busy=.35+.65*i/181;
-  return rnd()<(weekend?.7:.14)?0:Math.round(26000*busy*(.15+rnd()*.85));
- });
- return {end:history.at(-1).date,totals};
-}
 function demo(){
  setMode("demo");
  const start=time(),history=sampleWeek();
@@ -684,15 +646,15 @@ function demo(){
   const stage=cycle*5+[6,12,16,22].filter(x=>x<=step).length;
   if(stage===previous)return;
   previous=stage;
-  const a={sessionId:"demo-a",provider:"claude",client:"VS Code",project:"storefront",name:"Check the checkout flow",state:"tool",label:"Running Playwright tests",tokens:10840,turns:6,startedAt:start+cycle*28-92};
+  const a={sessionId:"demo-a",provider:"claude",client:"VS Code",project:"storefront",name:"Check the checkout flow",state:"tool",word:"Running",label:"Running Playwright tests",tokens:10840,turns:6,startedAt:start+cycle*28-92};
   const b={sessionId:"demo-b",provider:"codex",client:"Desktop",project:"design-system",name:"Update the theme switcher",state:"thinking",label:"Thinking",tokens:8650,turns:4,startedAt:start+cycle*28-36};
   const c={sessionId:"demo-c",provider:"gemini",client:"Terminal",project:"docs",name:"Review API examples",state:"done",label:"Completed",tokens:3120,turns:2,turnMs:46000};
   if(step>=6&&step<12)Object.assign(b,{state:"permission",label:"Needs approval",waitSince:start+cycle*28+6});
-  if(step>=12)Object.assign(b,{state:"tool",label:"Editing theme.ts"});
+  if(step>=12)Object.assign(b,{state:"tool",word:"Editing",label:"Editing theme.ts"});
   if(step>=16)Object.assign(a,{state:"done",label:"Completed",startedAt:0,turnMs:108000});
   if(step>=22)Object.assign(b,{state:"done",label:"Completed",startedAt:0,turnMs:58000});
   const sessions=step<6||step>=12&&step<16?[a,b,c]:[b,a,c];
-  ingest({sessions,active:sessions.filter(s=>s.state!=="done").length,history,calendar:sampleCalendar(history)});
+  ingest({sessions,active:sessions.filter(s=>s.state!=="done").length,history});
  }
  tick();demoTimer=setInterval(tick,1000);
 }
@@ -708,7 +670,7 @@ function start(isDemo){
  feed.onmessage=e=>{const snap=JSON.parse(e.data);data.viewer=snap.viewer;setMode("live");ingest(snap)};
  feed.onerror=()=>{
   const phone=onPhone();
-  setMode("offline");ingest({sessions:[],history:data.history,calendar:data.calendar,viewer:data.viewer});
+  setMode("offline");ingest({sessions:[],history:data.history,viewer:data.viewer});
   // A phone that was signed out gets told how to pair again instead of retrying forever.
   if(phone)fetch("/state").then(r=>{if(r.status===403){feed.close();txt($("notice"),"This phone was signed out. Pair it again on the computer: Settings, Pair a phone.")}}).catch(()=>{});
  };
@@ -746,7 +708,7 @@ $("unpin").onclick=()=>pin(null);
 $("list").onclick=()=>{$("modal").close();setView("overview");$("filter").value="all";renderRows();timers();$("sessionCard").scrollIntoView({block:"center"})};
 $("filter").onchange=()=>{renderRows();timers()};
 $("emptyAction").onclick=()=>{if(!data.sessions.length)return dialog("connect");$("filter").value="all";renderRows();timers()};
-for(const id of ["overview","analytics"]){$(id).insertAdjacentHTML("afterbegin",svg(id));$(id).onclick=()=>setView(id)}
+for(const id of ["overview","analytics"])$(id).onclick=()=>setView(id);
 for(const k of ["mode","sources","setup"])$(k).onclick=()=>dialog("connect");
 for(const k of ["close","settings"])html($(k),svg(k));
 $("settings").onclick=()=>dialog("prefs");
@@ -814,6 +776,8 @@ island.onlostpointercapture=()=>{press=null;if(dragged)save("position",point)};
 island.onclick=e=>{if(!dragged||e.detail===0)dialog(focused?.sessionId?"inspect":"connect");dragged=false};
 $("reset").onclick=()=>{point=null;save("position",null);place();$("modal").close()};
 window.addEventListener("resize",place);
+// The floating bar repeats the card at the top, so it only shows once that has scrolled away.
+new IntersectionObserver(([e])=>island.classList.toggle("away",e.isIntersecting)).observe($("focus"));
 new ResizeObserver(place).observe(island);
 showSound();setView("overview");preferences();start(new URLSearchParams(location.search).has("demo"));
 // The Windows app's tray menu opens /#pair: straight to a new pairing code.

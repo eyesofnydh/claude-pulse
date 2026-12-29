@@ -38,13 +38,14 @@ Hook references are available for [Claude Code](https://code.claude.com/docs/en/
 
 ## Use the dashboard
 
-- **Overview** follows the highest-priority visible session. Pin a session to keep it in focus. The filter limits the list while the widget continues following the focused session.
-- **Usage** shows daily and seven-day estimates by agent. Select a column to inspect a day. A dash means there is no reported usage. Below the chart, an amber line shows how long agents waited for your approval that day or week, how many approvals there were and the longest wait. Under the breakdown, the **Activity** calendar has a square for each of the last 26 weeks' days: the darker the square, the more tokens that day. Click one to see its total.
+- **The title** sums up where things stand, for example "1 agent needs you, 2 working". The browser tab shows it too, with a dot in front when an agent needs you.
+- **Overview** follows the highest-priority visible session. Your agents' mascots sit at a desk: laptops open while they work, a hop when they need you or finish, asleep when idle. Each says Reading, Editing, Running, Finding or Working while it uses a tool. Click a mascot to follow its session. Pin a session to keep it in focus. The filter limits the list while the widget continues following the focused session.
+- **Usage** shows daily and seven-day estimates by agent. Select a column to inspect a day. A dash means there is no reported usage. Below the chart, an amber line shows how long agents waited for your approval that day or week. Hover it for the number of approvals and the longest wait.
 - **Agent** names the agent and where it runs: `Desktop` (the Claude, ChatGPT or Codex app), `VS Code`, `Cursor`, `Windsurf` or `JetBrains` for an editor extension, `VS Code terminal` and similar for a terminal inside an editor, `Terminal` for Windows Terminal, and `CLI` otherwise. On Windows the label comes from the processes that started the agent. Elsewhere it comes from what the agent reports, which covers the Claude desktop app and Claude's VS Code extension. The widget's hover card shows the same label.
 - **Approvals** show how long they have been waiting. The focus card's clock reads **Waiting on you** while an approval is open.
 - **Looks stuck** appears in amber, ranked just below an approval, when a working session shows one of these signs: the same tool failed three times in a row, one tool call has run for 10 minutes with no other activity, or the agent has been thinking for 5 minutes with no activity at all. The reason is shown with it. These are signs, not proof. A long build can trip the 10-minute rule. Quiet-time checks pause while subagents run. After 15 minutes without activity a session counts as ended and goes idle.
 - **Subagents** that Claude runs (the Agent or Task tool) are counted, for example "Working · 3 subagents". This needs the `SubagentStart` and `SubagentStop` hooks. Run `node setup.js install claude` again after updating to add them.
-- **Floating widget** can be dragged, clicked for details or reduced to an icon. The browser widget stays inside its tab. For an always-on-top Windows overlay use the native widget below.
+- **Floating widget** appears once you scroll past the card at the top. It can be dragged, clicked for details or reduced to an icon. The browser widget stays inside its tab. For an always-on-top Windows overlay use the native widget below.
 - **Settings** changes the indicator, compact mode, motion and task visibility. The speaker enables a two-note chime for observed completions in this tab. Sound starts off. The theme and widget preferences are saved in the browser.
 - **Notifications** are off by default. Turn on **Notify me when an approval waits 30 seconds or an agent looks stuck** in Settings and allow notifications for the page. A notification appears only while the tab is in the background, once per approval or stuck turn. Click it to return to the tab with that session pinned.
 - **Demo mode** can be selected from the connection badge. An interrupted live stream shows an offline message while reconnecting. It never silently starts sample activity.
@@ -108,7 +109,7 @@ Opening Watchwick again while it runs brings the widget back instead of starting
 
 ```powershell
 python -m venv build\venv
-build\venv\Scripts\pip install pyinstaller
+build\venv\Scripts\pip install pyinstaller pillow
 build\venv\Scripts\python windows\build.py
 ```
 
@@ -130,19 +131,21 @@ An always-on-top panel that follows the busiest session. It uses only the Python
 
 To dock on the side, release with the cursor within about 80 px of the right edge, or with the widget's right side within about 50 px of it. A green bar on the widget's right side lights up while you are in that zone. Drag the side panel away from the edge to undock it. **Reset position** in settings returns the widget to the top notch.
 
-**Side dock.** One slot per agent, always in the order Claude Code, Codex, Gemini CLI, each shown only when that agent has a session. A slot shows the state word and elapsed time only while it needs a look: thinking, working, waiting for approval, failed, or finished in the last 30 seconds. Calm slots shrink to just the mascot. Only the slot that is waiting for approval glows amber, and a failed one glows red. The panel itself stays neutral, so you can see which agent needs you. A small number marks an agent with several sessions.
+**Side dock.** One slot per agent, always in the order Claude Code, Codex, Gemini CLI, each shown only when that agent has a session. A slot shows the state word and elapsed time only while it needs a look: thinking, working, waiting for approval, failed, or finished in the last 30 seconds. Calm slots shrink to just the mascot. While an agent uses a tool, the word says what kind: Reading, Editing, Running, Finding (searches), or Working for anything else. It never names files or commands, and with "Hide tasks" on it is always Working. Each word stays up for at least a second so it doesn't flicker. When a task finishes, the mascot hops in a green glow. A soft glow pulses behind a mascot while its agent is busy or needs you; "Reduce motion" turns these animations off. Only the slot that is waiting for approval glows amber, and a failed one glows red. The panel itself stays neutral, so you can see which agent needs you.
+
+**Session dots.** An agent with several sessions has a dot for each beside its mascot: pulsing gold is working, green has finished and you haven't looked yet, large orange needs you, red failed, grey is idle. A green dot stays until you open that agent's list or the session starts working again, for up to an hour, and the side bar doesn't tuck away while one is showing. With more than three sessions it shows the three most important and a count of the rest.
 
 Hover a slot for a card showing that agent's projects, states, timings and current tasks. Click a slot to list only that agent's sessions. **All sessions ›** in that list, or a right-click anywhere on the panel, opens the full list and settings. Both ends of the panel melt into the screen edge with a long S-curve. Slots grow and shrink smoothly as agents change state.
 
-**Peek.** When nothing has needed a look for 20 seconds, the side panel tucks away into a thin sliver at the screen edge. It comes back when any agent needs a look, when you move the mouse to the edge beside it, or when you hover or click the sliver. Turn it off with "Tuck the side bar away when idle" in settings.
+**Peek.** When nothing has needed a look for 20 seconds, the side panel tucks away into a thin sliver at the screen edge. It comes back when any agent needs a look, when you move the mouse to the edge beside it, or when you hover or click the sliver. Turn it off with "Tuck side bar" in settings.
 
-**Done toasts.** When a task finishes, a small card shows the agent, project and turn length for 4 seconds. On the side dock it appears beside that agent's slot, otherwise below the widget. Click it to dismiss. Several finishes within 4 seconds combine into one card. Turn them off with "Card when a task finishes" in settings.
+**Done toasts.** When a task finishes, a small card shows the agent, project and turn length for 4 seconds. On the side dock it appears beside that agent's slot, otherwise below the widget. Click it to dismiss. Several finishes within 4 seconds combine into one card. Turn them off with "Finish card" in settings.
 
 **Jump to an agent.** Open the list and click a session to bring its window to the front: Windows Terminal, VS Code, a console window or the Claude app. The list closes after the jump. One editor process can own several windows, so Watchwick prefers the window whose title contains the project name. The hook records the agent's parent processes when a session starts. A session that started before this version is recorded at its next Stop. Until then, the footer reports that its window is not known yet.
 
 **Approval waits.** An open approval shows how long it has waited, in the notch, side dock, hover card and list. With no icon under the cursor, the footer shows the time agents waited on you today and how many approvals there were.
 
-**Notifications.** Turn on "Notify me when an approval waits 30s" in settings to get a Windows notification when an approval has waited 30 seconds, or a session looks stuck, and that agent's window is not in front. Several approvals due together share one notification. Click it to jump to the agent's window. Do not disturb and the hotkey hide pause notifications. The completion sound setting also controls the notification sound. A temporary tray icon carries the notification and is removed when it closes.
+**Notifications.** Turn on "Approval reminder" in settings to get a Windows notification when an approval has waited 30 seconds, or a session looks stuck, and that agent's window is not in front. Several approvals due together share one notification. Click it to jump to the agent's window. Do not disturb and the hotkey hide pause notifications. The completion sound setting also controls the notification sound. A temporary tray icon carries the notification and is removed when it closes.
 
 **Top notch.** Besides the focused session, small mascots on the right show other agents that are working, waiting or failed.
 
@@ -158,11 +161,13 @@ All three blink and wear a Santa hat in festive mode.
 
 **Smooth edges.** Every rounded shape (the widget, the hover card and the toast) has anti-aliased edges and a soft shadow, drawn with Pillow (`pip install pillow`). Without Pillow the widget still works, with rougher edges and no shadow.
 
-**Footer and settings.** Click to expand (hovering does not open it). The footer has four icons: completion sound, hide task names, settings (the gear) and quit. Hover one to see its name and state, for example "Sound: off". The gear opens a settings page with a switch for each option. Click **‹ Settings** to go back to the list.
+**Welcome tour.** The first time the widget opens, three short cards beside it explain the session dots, the clicks and the hotkeys. **Skip** closes it for good, and "Show tour" in settings plays it again. Finish cards are not shown while the tour is open.
 
-- **Look:** light theme; festive decorations (snow, string lights, Santa hats and a snowman, on automatically in December); reduce motion, which stops the looping animations and uses much less CPU
-- **Alerts:** sound when a task finishes; a card when a task finishes (on by default); a notification when an approval waits 30 seconds (off by default)
-- **Behaviour:** hide task names; hide the pill when idle; tuck the side bar away when idle (on by default); do not disturb; start with Windows; check GitHub daily for updates (off by default)
+**Footer and settings.** Click to expand (hovering does not open it). The footer has four icons: completion sound, hide task names, settings (the gear) and quit. Hover one to see its name and state, for example "Sound: off". The gear opens a settings page with a switch for each option. Hover one to see what it does. Click **‹ Settings** to go back to the list.
+
+- **Look:** light theme; festive decorations (snow, string lights, Santa hats and a snowman, on automatically in December); reduce motion, which stops the looping animations and uses much less CPU; pill size (S, M or L), which scales the pill, side bar, list and cards together (side bar text never goes below its medium size)
+- **Alerts:** sound when a task finishes; a card when a task finishes (on by default); a notification when an approval waits 30 seconds (off by default); do not disturb
+- **Behaviour:** hide task names; hide the pill when idle; tuck the side bar away when idle (on by default); start with Windows; check GitHub daily for updates (off by default); show the welcome tour again
 - **Reset position** at the bottom returns the widget to the top of the screen
 
 The icons use the Windows icon font (Segoe Fluent Icons or Segoe MDL2 Assets). Without it the footer falls back to text buttons.
@@ -291,7 +296,7 @@ The fallback keeps local IDs, a hashed turn ID or timestamp, the project folder'
 The default data folder is `~/.claude/pulse`. Set `PULSE_DIR` consistently for the agent and each display to use a separate folder.
 
 - `sessions.d` holds current status, the working directory, transcript path, a shortened first prompt, tool label, timing and counters. On Windows it also holds the agent's parent process IDs and program names, used only to find its window. SessionEnd removes the active record. Abrupt exits can leave stale records. Working sessions become idle after 15 minutes of inactivity and approvals after two hours.
-- `usage.d` stores hashed per-session counters and transcript read positions, plus approval waits per day as numbers only: total time, count and longest wait. The chart shows the most recent seven local calendar days and the activity calendar the last 26 weeks. Older daily numbers are dropped. Old files for closed sessions can remain on disk. Remove this directory with agents closed to reset usage history.
+- `usage.d` stores hashed per-session counters and transcript read positions, plus approval waits per day as numbers only: total time, count and longest wait. The chart shows the most recent seven local calendar days. Old files for closed sessions can remain on disk. Remove this directory with agents closed to reset usage history.
 - `light.json` holds your busylight targets, phone alert destinations and any access tokens they need. `light.lock` marks the running watcher.
 - `phone.json` lists paired phones: a random id, a hash of each phone's key and when it was added and last seen. Delete it to sign every phone out.
 - `pill.json` contains Windows widget preferences: position (`cx`, `top`), side dock (`dock`, `cy`, `mx`), theme and settings. Delete it to reset the widget. Browser preferences use local storage.

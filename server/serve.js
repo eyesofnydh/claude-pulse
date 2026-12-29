@@ -19,12 +19,19 @@ const PAGE = path.join(__dirname,"..","web","index.html");
 
 // Share one stream source across tabs. Never send working directories,
 // transcript paths, raw tool input or the full on-disk record to the web client.
+const WORDS = Object.fromEntries(Object.entries({
+  Reading:"Read read_file list_directory", Finding:"Grep Glob grep glob search_file_content WebSearch WebFetch web_fetch google_web_search",
+  Editing:"Edit Write MultiEdit NotebookEdit apply_patch replace write_file",
+  Running:"Bash PowerShell shell shell_command exec_command run_shell_command"
+}).flatMap(([word,tools]) => tools.split(" ").map(t => [t,word])));
+const LABEL_WORDS = {"Reading files":"Reading","Searching":"Finding","Searching web":"Finding","Editing files":"Editing","Running command":"Running"};
+const toolWord = s => s.state !== "tool" ? "" : (s.tool ? Object.hasOwn(WORDS,s.tool) && WORDS[s.tool] : Object.hasOwn(LABEL_WORDS,s.label) && LABEL_WORDS[s.label]) || "";
 function publicState(s) {
   const {sessionId,provider="claude",state,label,project,name,startedAt,ts,tokens,turns,turnMs,entrypoint,client,
     waitSince=0,waitMs=0,waits=0,stuck="",subagentCount=0} = s;
   return {sessionId,provider:["claude","codex","gemini"].includes(provider) ? provider : "claude",
     state,label,project,name,startedAt,ts,tokens,turns,turnMs,entrypoint,client,waitSince,waitMs,waits,stuck,subagentCount,
-    turnKey:s.turnKey};
+    turnKey:s.turnKey, word:toolWord(s)};
 }
 
 const notice = (title, body) => `<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
@@ -53,21 +60,17 @@ const EXPIRED = notice("This pairing link has expired",
 // opts.phone: a Phone (see phone.js) to also serve paired phones; leave it out for this computer only.
 function createServer({phone = null} = {}) {
   const channels = {local:{clients:new Set(), last:null}, phone:{clients:new Set(), last:null}};
-  let interval, history, checked = 0, day, calendar, calendarAt = 0;
+  let interval, history, checked = 0, day;
   function sample(viewer = "local") {
     const date = new Date();
     if (!history || Date.now()-checked >= 3000 || day !== usage.key(date)) {
       history = usage.history(date); checked = Date.now(); day = usage.key(date);
     }
-    // Six months of daily totals change slowly; the page takes this week from `history`.
-    if (!calendar || calendar.end !== day || Date.now()-calendarAt >= 60000) {
-      calendar = usage.calendar(date); calendarAt = Date.now();
-    }
     const snap = core.snapshot();
     let sessions = snap.sessions.map(publicState);
     if (viewer === "phone") sessions = sessions.map(phoneState);
     return JSON.stringify({sessions, names:snap.names, active:snap.active, count:snap.count,
-      best:sessions[0] || {state:"idle"},history,calendar,viewer});
+      best:sessions[0] || {state:"idle"},history,viewer});
   }
   function tick() {
     for (const [viewer,ch] of Object.entries(channels)) {

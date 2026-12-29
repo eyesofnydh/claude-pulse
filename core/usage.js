@@ -12,12 +12,6 @@ function key(date) {
   return [date.getFullYear(), String(date.getMonth()+1).padStart(2,"0"),
     String(date.getDate()).padStart(2,"0")].join("-");
 }
-const KEEP = 26 * 7;                    // days of daily totals kept for the activity calendar
-function daysBack(date, n) {
-  const d = new Date(date);
-  d.setDate(d.getDate() - n);
-  return key(d);
-}
 function week(date = new Date()) {
   return Array.from({length:7}, (_, i) => {
     const d = new Date(date);
@@ -119,7 +113,7 @@ function record(provider, id, transcript, baseline = false, date = new Date()) {
   const cursor = measure(transcript,provider,entry.cursor);
   if (!cursor) return before;
   const delta = baseline ? 0 : Math.max(0, cursor.total - before);
-  const today = key(date), oldest = daysBack(date, KEEP - 1);
+  const today = key(date), oldest = week(date)[0].date;
   if (delta) entry.days[today] = (entry.days[today] || 0) + delta;
   for (const d in entry.days) if (d < oldest) delete entry.days[d];
   entry.cursor = cursor;
@@ -134,7 +128,7 @@ function recordWait(provider, id, ms, date = new Date()) {
   if (!ms || !providers.includes(provider)) return;
   const file = path.join(directory, hash(provider + "/" + id) + ".json");
   const entry = readJSON(file,{provider,days:{}});
-  const today = key(date), oldest = daysBack(date, KEEP - 1);
+  const today = key(date), oldest = week(date)[0].date;
   const waits = entry.waits && typeof entry.waits === "object" ? entry.waits : {};
   const day = waits[today] || {ms:0, n:0, max:0};
   waits[today] = {ms:number(day.ms) + ms, n:number(day.n) + 1, max:Math.max(number(day.max), ms)};
@@ -159,18 +153,4 @@ function history(date = new Date()) {
   }
   return days;
 }
-// Total tokens per day for the last KEEP days, oldest first; `end` is the last day.
-function calendar(date = new Date()) {
-  const at = new Map(Array.from({length:KEEP}, (_, i) => [daysBack(date, KEEP - 1 - i), i]));
-  const totals = Array(KEEP).fill(0);
-  let files = [];
-  try { files = fs.readdirSync(directory); } catch {}
-  for (const file of files) {
-    if (!/^[a-f0-9]{32}\.json$/.test(file)) continue;
-    const entry = readJSON(path.join(directory,file),null);
-    if (!providers.includes(entry?.provider)) continue;
-    for (const d in entry.days || {}) if (at.has(d)) totals[at.get(d)] += number(entry.days[d]);
-  }
-  return {end:key(date), totals};
-}
-module.exports = {record, recordWait, history, calendar, key, directory, readJSON, saveJSON};
+module.exports = {record, recordWait, history, key, directory, readJSON, saveJSON};
